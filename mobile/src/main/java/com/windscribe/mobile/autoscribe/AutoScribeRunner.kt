@@ -3,6 +3,7 @@ package com.windscribe.mobile.autoscribe
 import android.net.VpnService
 import com.windscribe.vpn.Windscribe.Companion.appContext
 import com.windscribe.vpn.apppreference.PreferencesHelper
+import com.windscribe.vpn.apppreference.PreferencesKeyConstants
 import com.windscribe.vpn.autoconnection.ProtocolConnectionStatus
 import com.windscribe.vpn.autoconnection.ProtocolInformation
 import com.windscribe.vpn.backend.Util
@@ -14,6 +15,7 @@ import com.windscribe.vpn.backend.utils.WindVpnController
 import com.windscribe.vpn.localdatabase.LocalDbInterface
 import com.windscribe.vpn.repository.LocationRepository
 import com.windscribe.vpn.repository.PortMapRepository
+import com.windscribe.vpn.repository.UnblockWgParamsRepository
 import com.windscribe.vpn.repository.UserRepository
 import com.windscribe.vpn.serverlist.entity.LocationAndDatacenters
 import com.windscribe.vpn.state.VPNConnectionStateManager
@@ -56,12 +58,40 @@ data class TestProtocol(
     val ports: List<String>,
 )
 
+/** An anti-censorship preset (Amnezia WG parameters) the app offers. */
+data class TweakPreset(
+    val id: String,
+    val title: String,
+)
+
+/** Which anti-censorship setting a test runs with. */
+sealed class Tweak {
+    abstract val key: String
+
+    /** Whatever the app is set to right now; the run does not touch it. */
+    data object AppSetting : Tweak() {
+        override val key = "app"
+    }
+
+    data object Off : Tweak() {
+        override val key = "off"
+    }
+
+    /** Protocol tweaks on. [preset] only matters for WireGuard. */
+    data class On(
+        val preset: TweakPreset?,
+    ) : Tweak() {
+        override val key = "on:${preset?.id ?: ""}"
+    }
+}
+
 data class TestCase(
     val city: TestCity,
     val protocol: String,
     val port: String,
+    val tweak: Tweak = Tweak.AppSetting,
 ) {
-    val key: String get() = "${city.id}|$protocol|$port"
+    val key: String get() = "${city.id}|$protocol|$port|${tweak.key}"
 }
 
 sealed class TestOutcome {
@@ -122,6 +152,7 @@ class AutoScribeRunner
         private val portMapRepository: PortMapRepository,
         private val userRepository: UserRepository,
         private val preferences: PreferencesHelper,
+        private val unblockWgParams: UnblockWgParamsRepository,
     ) {
         private val logger = LoggerFactory.getLogger("autoscribe")
         private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -167,6 +198,8 @@ class AutoScribeRunner
                 }
             }
 
+        fun loadPresets(): List<TweakPreset> = unblockWgParams.unblockWgParams.value.map { TweakPreset(it.id, it.title) }
+
         fun clearResults() {
             if (isRunning) return
             _state.value = RunnerState()
@@ -176,12 +209,15 @@ class AutoScribeRunner
             cases: List<TestCase>,
             stopOnFirstSuccess: Boolean,
             skipTested: Boolean,
+            slow: Boolean,
         ) {
             if (isRunning || cases.isEmpty()) return
             job =
                 scope.launch {
                     var stoppedByUser = false
                     var keepConnected = false
+                    val savedTweakMode = preferences.protocolTweaksMode
+                    val savedPreset = preferences.selectedUnblockWgParam
                     try {
                         val done = _state.value.results.map { it.case.key }.toSet()
                         val queue = if (skipTested) cases.filterNot { it.key in done } else cases
@@ -190,7 +226,7 @@ class AutoScribeRunner
                         }
                         queue.forEachIndexed { index, case ->
                             if (!isActive) return@forEachIndexed
-                            val result = runOne(case, index, queue.size)
+                            val result = runOne(case, index, queue.size, slow)
                             _state.update { it.copy(results = it.results + result) }
                             if (stopOnFirstSuccess && result.outcome is TestOutcome.Works) {
                                 keepConnected = true
@@ -204,7 +240,12 @@ class AutoScribeRunner
                         logger.error("Run failed: ${e.message}")
                         _state.update { it.copy(phase = RunnerPhase.Error(e.message ?: e.javaClass.simpleName)) }
                     } finally {
-                        if (!keepConnected) vpnController.disconnectAsync(USER_DISCONNECT)
+                        // A route kept connected keeps its own setting; anything else goes back.
+                        if (!keepConnected) {
+                            vpnController.disconnectAsync(USER_DISCONNECT)
+                            preferences.protocolTweaksMode = savedTweakMode
+                            savedPreset?.let { unblockWgParams.setSelectedUnblockWgParam(it) }
+                        }
                         if (_state.value.phase !is RunnerPhase.Error) {
                             _state.update { it.copy(phase = RunnerPhase.Finished(stoppedByUser)) }
                         }
@@ -221,6 +262,8 @@ class AutoScribeRunner
             if (isRunning) return
             scope.launch {
                 selectCity(case.city)
+                applyTweak(case.tweak)
+                if (case.tweak != Tweak.AppSetting) preferences.isAntiCensorshipManualMode = true
                 vpnController.connect(
                     source = ConnectSource.User,
                     protocolInformation = protocolInfo(case),
@@ -232,12 +275,14 @@ class AutoScribeRunner
             case: TestCase,
             index: Int,
             total: Int,
+            slow: Boolean,
         ): TestResult {
             fun step(name: String) {
                 _state.update { it.copy(phase = RunnerPhase.Running(index + 1, total, case, name)) }
             }
             step("connect")
             selectCity(case.city)
+            applyTweak(case.tweak)
             val id = UUID.randomUUID()
             vpnController.connect(
                 source = ConnectSource.User,
@@ -245,7 +290,7 @@ class AutoScribeRunner
                 protocolInformation = protocolInfo(case),
             )
             val settled =
-                withTimeoutOrNull(CONNECT_TIMEOUT_MS) {
+                withTimeoutOrNull(if (slow) SLOW_CAP_MS else CONNECT_TIMEOUT_MS) {
                     stateManager.state.first { s ->
                         s.connectionId == id &&
                             (
@@ -277,6 +322,17 @@ class AutoScribeRunner
             preferences.isConnectingToConfigured = false
             Util.saveSelectedLocation(LastSelectedLocation(city.id, city.city, city.nick, city.countryCode))
             locationRepository.setSelectedCity(city.id)
+        }
+
+        private fun applyTweak(tweak: Tweak) {
+            when (tweak) {
+                Tweak.AppSetting -> Unit
+                Tweak.Off -> preferences.protocolTweaksMode = PreferencesKeyConstants.PROTOCOL_TWEAKS_DISABLED
+                is Tweak.On -> {
+                    preferences.protocolTweaksMode = PreferencesKeyConstants.PROTOCOL_TWEAKS_MANUAL
+                    tweak.preset?.let { unblockWgParams.setSelectedUnblockWgParam(it.id) }
+                }
+            }
         }
 
         private fun protocolInfo(case: TestCase) =
@@ -333,6 +389,9 @@ class AutoScribeRunner
 
         private companion object {
             const val CONNECT_TIMEOUT_MS = 45_000L
+
+            /** Slow mode waits for the app's own verdict; this only guards against a hang. */
+            const val SLOW_CAP_MS = 240_000L
             const val SETTLE_MS = 1_000L
             const val SAMPLES = 5
             const val PING_HOST = "1.1.1.1"

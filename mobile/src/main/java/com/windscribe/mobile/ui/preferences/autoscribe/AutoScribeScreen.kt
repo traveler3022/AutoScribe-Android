@@ -26,6 +26,7 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -52,6 +53,7 @@ import com.windscribe.mobile.autoscribe.RunnerState
 import com.windscribe.mobile.autoscribe.TestCity
 import com.windscribe.mobile.autoscribe.TestOutcome
 import com.windscribe.mobile.autoscribe.TestResult
+import com.windscribe.mobile.autoscribe.Tweak
 import com.windscribe.mobile.ui.common.PreferenceBackground
 import com.windscribe.mobile.ui.nav.LocalNavController
 import com.windscribe.mobile.ui.theme.AppColors
@@ -120,6 +122,24 @@ fun AutoScribeScreen(viewModel: AutoScribeViewModel = hiltViewModel()) {
                             onToggleProtocol = viewModel::toggleProtocol,
                             onTogglePort = viewModel::togglePort,
                         )
+                    }
+                    item {
+                        TweakCard(selection, viewModel::toggleTweak)
+                    }
+                    item {
+                        Card {
+                            Title(stringResource(R.string.as_speed))
+                            SpeedOption(
+                                stringResource(R.string.as_speed_normal),
+                                stringResource(R.string.as_speed_normal_desc),
+                                selected = !selection.slowMode,
+                            ) { viewModel.setSlowMode(false) }
+                            SpeedOption(
+                                stringResource(R.string.as_speed_slow),
+                                stringResource(R.string.as_speed_slow_desc),
+                                selected = selection.slowMode,
+                            ) { viewModel.setSlowMode(true) }
+                        }
                     }
                     item {
                         Card {
@@ -198,7 +218,7 @@ private fun StatusCard(
             Card {
                 Title(stringResource(R.string.as_running, phase.index, phase.total))
                 Subtitle("${phase.current.city.country} · ${phase.current.city.city} ${phase.current.city.nick}")
-                Subtitle("${phase.current.protocol.uppercase()}:${phase.current.port} — ${stepLabel(phase.step)}")
+                Subtitle("${routeLabel(phase.current)} — ${stepLabel(phase.step)}")
                 Spacer(Modifier.height(8.dp))
                 LinearProgressIndicator(
                     progress = { (phase.index - 1).toFloat() / phase.total.coerceAtLeast(1) },
@@ -226,6 +246,68 @@ private fun StatusCard(
         }
 
         RunnerPhase.Idle -> Unit
+    }
+}
+
+@Composable
+private fun routeLabel(case: com.windscribe.mobile.autoscribe.TestCase): String {
+    val route = "${case.protocol.uppercase()}:${case.port}"
+    return when (val tweak = case.tweak) {
+        Tweak.AppSetting -> route
+        Tweak.Off -> "$route · " + stringResource(R.string.as_tweak_off_short)
+        is Tweak.On -> "$route · " + (tweak.preset?.title ?: stringResource(R.string.as_tweak_on_short))
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun TweakCard(
+    selection: AutoScribeSelection,
+    onToggle: (String) -> Unit,
+) {
+    Card {
+        Title(stringResource(R.string.as_tweaks))
+        Subtitle(stringResource(R.string.as_tweaks_desc))
+        Spacer(Modifier.height(6.dp))
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            FilterChip(
+                selected = OFF_KEY in selection.tweakKeys,
+                onClick = { onToggle(OFF_KEY) },
+                label = { Text(stringResource(R.string.as_tweak_off)) },
+            )
+            selection.presets.forEach { preset ->
+                FilterChip(
+                    selected = preset.id in selection.tweakKeys,
+                    onClick = { onToggle(preset.id) },
+                    label = { Text(stringResource(R.string.as_tweak_on_preset, preset.title)) },
+                )
+            }
+        }
+        if (selection.presets.isEmpty()) {
+            Subtitle(stringResource(R.string.as_tweaks_no_presets))
+        }
+    }
+}
+
+@Composable
+private fun SpeedOption(
+    title: String,
+    description: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+            .padding(vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        RadioButton(selected = selected, onClick = onClick)
+        Column {
+            Text(title, style = font14, color = MaterialTheme.colorScheme.primaryTextColor)
+            Subtitle(description)
+        }
     }
 }
 
@@ -302,7 +384,7 @@ private fun ResultRow(
                     is TestOutcome.Fails -> outcome.reason
                 }
             Text(
-                "${result.case.protocol.uppercase()}:${result.case.port} — $detail",
+                "${routeLabel(result.case)} — $detail",
                 style = font12,
                 color = if (works != null) AppColors.neonGreen else MaterialTheme.colorScheme.preferencesSubtitleColor,
             )

@@ -31,4 +31,16 @@
     <string name="as_nothing">Pick at least one protocol and port.</string>
     <string name="as_loading">Loading server list…</string>
     <string name="as_protocol_stats">%1$s: %2$d/%3$d worked</string>
+    <string name="as_tweaks">Anti-censorship</string>
+    <string name="as_tweaks_desc">Pick what to try. Nothing picked uses the app\'s current setting. IKEv2 ignores these. Your setting is restored after the run.</string>
+    <string name="as_tweaks_no_presets">No presets yet. Open Anti-censorship in Preferences once so the app downloads them.</string>
+    <string name="as_tweak_off">Off</string>
+    <string name="as_tweak_on_preset">On · %1$s</string>
+    <string name="as_tweak_off_short">tweaks off</string>
+    <string name="as_tweak_on_short">tweaks on</string>
+    <string name="as_speed">Test speed</string>
+    <string name="as_speed_normal">Normal</string>
+    <string name="as_speed_normal_desc">Gives up after 45 seconds</string>
+    <string name="as_speed_slow">Slow</string>
+    <string name="as_speed_slow_desc">Waits until the app itself says the connection failed (4 minute safety limit)</string>
 </resources>
