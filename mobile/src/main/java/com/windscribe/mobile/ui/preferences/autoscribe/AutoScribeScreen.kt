@@ -54,6 +54,8 @@ import com.windscribe.mobile.autoscribe.TestCity
 import com.windscribe.mobile.autoscribe.TestOutcome
 import com.windscribe.mobile.autoscribe.TestResult
 import com.windscribe.mobile.autoscribe.Tweak
+import com.windscribe.mobile.autoscribe.ranked
+import com.windscribe.vpn.apppreference.PreferencesKeyConstants
 import com.windscribe.mobile.ui.common.PreferenceBackground
 import com.windscribe.mobile.ui.nav.LocalNavController
 import com.windscribe.mobile.ui.theme.AppColors
@@ -124,7 +126,7 @@ fun AutoScribeScreen(viewModel: AutoScribeViewModel = hiltViewModel()) {
                         )
                     }
                     item {
-                        TweakCard(selection, viewModel::toggleTweak)
+                        TweakCard(selection, viewModel::toggleTweak, viewModel::toggleRouting, viewModel::togglePadding)
                     }
                     item {
                         Card {
@@ -143,6 +145,8 @@ fun AutoScribeScreen(viewModel: AutoScribeViewModel = hiltViewModel()) {
                     }
                     item {
                         Card {
+                            SwitchRow(stringResource(R.string.as_speed_test), selection.speedTest, viewModel::setSpeedTest)
+                            SwitchRow(stringResource(R.string.as_stability), selection.stabilityCheck, viewModel::setStabilityCheck)
                             SwitchRow(stringResource(R.string.as_stop_first), selection.stopOnFirstSuccess, viewModel::setStopOnFirstSuccess)
                             SwitchRow(stringResource(R.string.as_skip_tested), selection.skipTested, viewModel::setSkipTested)
                         }
@@ -176,7 +180,7 @@ fun AutoScribeScreen(viewModel: AutoScribeViewModel = hiltViewModel()) {
                         )
                     }
                 }
-                val sorted = sortResults(runner.results)
+                val sorted = runner.results.ranked()
                 if (sorted.isEmpty()) {
                     item { Subtitle(stringResource(R.string.as_no_results)) }
                 }
@@ -199,13 +203,6 @@ fun AutoScribeScreen(viewModel: AutoScribeViewModel = hiltViewModel()) {
     }
 }
 
-/** Working routes first, fastest first; failures after. */
-private fun sortResults(results: List<TestResult>): List<TestResult> =
-    results.sortedWith(
-        compareBy<TestResult> { if (it.outcome is TestOutcome.Works) 0 else 1 }
-            .thenBy { (it.outcome as? TestOutcome.Works)?.lossPercent ?: 100 }
-            .thenBy { (it.outcome as? TestOutcome.Works)?.pingMs ?: Int.MAX_VALUE },
-    )
 
 @Composable
 private fun StatusCard(
@@ -230,7 +227,7 @@ private fun StatusCard(
         }
 
         is RunnerPhase.Finished -> {
-            val best = sortResults(state.results).firstOrNull()?.takeIf { it.outcome is TestOutcome.Works }
+            val best = state.results.ranked().firstOrNull()?.takeIf { it.outcome is TestOutcome.Works }
             Card {
                 Title(stringResource(if (phase.stoppedByUser) R.string.as_stopped else R.string.as_finished))
                 if (best != null) {
@@ -251,12 +248,22 @@ private fun StatusCard(
 
 @Composable
 private fun routeLabel(case: com.windscribe.mobile.autoscribe.TestCase): String {
-    val route = "${case.protocol.uppercase()}:${case.port}"
-    return when (val tweak = case.tweak) {
-        Tweak.AppSetting -> route
-        Tweak.Off -> "$route · " + stringResource(R.string.as_tweak_off_short)
-        is Tweak.On -> "$route · " + (tweak.preset?.title ?: stringResource(R.string.as_tweak_on_short))
+    val parts = mutableListOf("${case.protocol.uppercase()}:${case.port}")
+    when (val tweak = case.tweak) {
+        Tweak.AppSetting -> Unit
+        Tweak.Off -> parts += stringResource(R.string.as_tweak_off_short)
+        is Tweak.On -> parts += tweak.preset?.title ?: stringResource(R.string.as_tweak_on_short)
     }
+    when (case.routing) {
+        PreferencesKeyConstants.SERVER_ROUTING_REGULAR -> parts += stringResource(R.string.as_routing_regular)
+        PreferencesKeyConstants.SERVER_ROUTING_ALTERNATE -> parts += stringResource(R.string.as_routing_alternate)
+    }
+    when (case.padding) {
+        true -> parts += stringResource(R.string.as_padding_on_short)
+        false -> parts += stringResource(R.string.as_padding_off_short)
+        null -> Unit
+    }
+    return parts.joinToString(" · ")
 }
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -264,6 +271,8 @@ private fun routeLabel(case: com.windscribe.mobile.autoscribe.TestCase): String 
 private fun TweakCard(
     selection: AutoScribeSelection,
     onToggle: (String) -> Unit,
+    onToggleRouting: (String) -> Unit,
+    onTogglePadding: (Boolean) -> Unit,
 ) {
     Card {
         Title(stringResource(R.string.as_tweaks))
@@ -285,6 +294,33 @@ private fun TweakCard(
         }
         if (selection.presets.isEmpty()) {
             Subtitle(stringResource(R.string.as_tweaks_no_presets))
+        }
+        Spacer(Modifier.height(10.dp))
+        Text(stringResource(R.string.as_routing), style = font14, color = MaterialTheme.colorScheme.primaryTextColor)
+        Subtitle(stringResource(R.string.as_routing_desc))
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            listOf(
+                PreferencesKeyConstants.SERVER_ROUTING_REGULAR to R.string.as_routing_regular,
+                PreferencesKeyConstants.SERVER_ROUTING_ALTERNATE to R.string.as_routing_alternate,
+            ).forEach { (key, label) ->
+                FilterChip(
+                    selected = key in selection.routingKeys,
+                    onClick = { onToggleRouting(key) },
+                    label = { Text(stringResource(label)) },
+                )
+            }
+        }
+        Spacer(Modifier.height(10.dp))
+        Text(stringResource(R.string.as_padding), style = font14, color = MaterialTheme.colorScheme.primaryTextColor)
+        Subtitle(stringResource(R.string.as_padding_desc))
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            listOf(false to R.string.as_tweak_off, true to R.string.as_on).forEach { (value, label) ->
+                FilterChip(
+                    selected = value in selection.paddingValues,
+                    onClick = { onTogglePadding(value) },
+                    label = { Text(stringResource(label)) },
+                )
+            }
         }
     }
 }
@@ -316,6 +352,9 @@ private fun stepLabel(step: String): String =
     when (step) {
         "connect" -> stringResource(R.string.as_step_connect)
         "wait" -> stringResource(R.string.as_step_wait)
+        "servers" -> stringResource(R.string.as_step_servers)
+        "speed" -> stringResource(R.string.as_step_speed)
+        "stability" -> stringResource(R.string.as_step_stability)
         else -> stringResource(R.string.as_step_ping)
     }
 
@@ -374,12 +413,19 @@ private fun ResultRow(
             )
             val detail =
                 when (val outcome = result.outcome) {
-                    is TestOutcome.Works ->
-                        if (outcome.pingMs != null) {
-                            stringResource(R.string.as_works, outcome.pingMs.toString(), outcome.lossPercent)
-                        } else {
-                            stringResource(R.string.as_works_no_ping, outcome.lossPercent)
-                        }
+                    is TestOutcome.Works -> {
+                        val parts =
+                            mutableListOf(
+                                if (outcome.pingMs != null) {
+                                    stringResource(R.string.as_works, outcome.pingMs.toString(), outcome.lossPercent)
+                                } else {
+                                    stringResource(R.string.as_works_no_ping, outcome.lossPercent)
+                                },
+                            )
+                        outcome.mbps?.let { parts += stringResource(R.string.as_mbps, it.toString()) }
+                        outcome.stableSeconds?.let { parts += stringResource(R.string.as_stable, it) }
+                        parts.joinToString(" · ")
+                    }
 
                     is TestOutcome.Fails -> outcome.reason
                 }

@@ -15,6 +15,7 @@ import com.windscribe.vpn.backend.utils.WindVpnController
 import com.windscribe.vpn.localdatabase.LocalDbInterface
 import com.windscribe.vpn.repository.LocationRepository
 import com.windscribe.vpn.repository.PortMapRepository
+import com.windscribe.vpn.repository.ServerListRepository
 import com.windscribe.vpn.repository.UnblockWgParamsRepository
 import com.windscribe.vpn.repository.UserRepository
 import com.windscribe.vpn.serverlist.entity.LocationAndDatacenters
@@ -22,6 +23,7 @@ import com.windscribe.vpn.state.VPNConnectionStateManager
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -34,112 +36,18 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import org.slf4j.LoggerFactory
+import java.net.HttpURLConnection
 import java.net.InetSocketAddress
 import java.net.Socket
+import java.net.URL
 import java.util.UUID
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlin.coroutines.cancellation.CancellationException
 
-/** A city the tester can pick. */
-data class TestCity(
-    val id: Int,
-    val country: String,
-    val countryCode: String,
-    val city: String,
-    val nick: String,
-    val premium: Boolean,
-)
-
-/** A protocol and the ports Windscribe publishes for it. */
-data class TestProtocol(
-    val protocol: String,
-    val title: String,
-    val ports: List<String>,
-)
-
-/** An anti-censorship preset (Amnezia WG parameters) the app offers. */
-data class TweakPreset(
-    val id: String,
-    val title: String,
-)
-
-/** Which anti-censorship setting a test runs with. */
-sealed class Tweak {
-    abstract val key: String
-
-    /** Whatever the app is set to right now; the run does not touch it. */
-    data object AppSetting : Tweak() {
-        override val key = "app"
-    }
-
-    data object Off : Tweak() {
-        override val key = "off"
-    }
-
-    /** Protocol tweaks on. [preset] only matters for WireGuard. */
-    data class On(
-        val preset: TweakPreset?,
-    ) : Tweak() {
-        override val key = "on:${preset?.id ?: ""}"
-    }
-}
-
-data class TestCase(
-    val city: TestCity,
-    val protocol: String,
-    val port: String,
-    val tweak: Tweak = Tweak.AppSetting,
-) {
-    val key: String get() = "${city.id}|$protocol|$port|${tweak.key}"
-}
-
-sealed class TestOutcome {
-    data class Works(
-        val pingMs: Int?,
-        val lossPercent: Int,
-        val ip: String?,
-    ) : TestOutcome()
-
-    data class Fails(
-        val reason: String,
-    ) : TestOutcome()
-}
-
-data class TestResult(
-    val case: TestCase,
-    val outcome: TestOutcome,
-    val finishedAt: Long = System.currentTimeMillis(),
-)
-
-sealed class RunnerPhase {
-    data object Idle : RunnerPhase()
-
-    data class Running(
-        val index: Int,
-        val total: Int,
-        val current: TestCase,
-        val step: String,
-    ) : RunnerPhase()
-
-    data class Finished(
-        val stoppedByUser: Boolean,
-    ) : RunnerPhase()
-
-    data class Error(
-        val message: String,
-    ) : RunnerPhase()
-}
-
-data class RunnerState(
-    val phase: RunnerPhase = RunnerPhase.Idle,
-    val results: List<TestResult> = emptyList(),
-)
-
 /**
- * Walks city × protocol × port through the app's own connect path, one at a time, and records
- * which combinations come up and how they ping from inside the tunnel. Lives as a singleton so a
- * run survives leaving the screen.
+ * Walks routes through the app's own connect path, one at a time, and records which come up and
+ * how they perform from inside the tunnel. A singleton so a run survives leaving the screen.
  */
 @Singleton
 class AutoScribeRunner
@@ -153,6 +61,8 @@ class AutoScribeRunner
         private val userRepository: UserRepository,
         private val preferences: PreferencesHelper,
         private val unblockWgParams: UnblockWgParamsRepository,
+        private val serverListRepository: ServerListRepository,
+        private val store: AutoScribeStore,
     ) {
         private val logger = LoggerFactory.getLogger("autoscribe")
         private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -162,6 +72,13 @@ class AutoScribeRunner
         val state: StateFlow<RunnerState> = _state.asStateFlow()
 
         val isRunning: Boolean get() = job?.isActive == true
+
+        init {
+            scope.launch {
+                val saved = store.load()
+                _state.update { if (it.results.isEmpty()) it.copy(results = saved) else it }
+            }
+        }
 
         fun hasVpnPermission(): Boolean = VpnService.prepare(appContext) == null
 
@@ -173,18 +90,19 @@ class AutoScribeRunner
                     .sortedBy { it.location?.sortOrder ?: 0 }
                     .flatMap { group: LocationAndDatacenters ->
                         val location = group.location ?: return@flatMap emptyList()
-                        group.datacenters.map { dc ->
-                            TestCity(
-                                id = dc.id,
-                                country = location.name ?: "",
-                                countryCode = location.countryCode ?: "",
-                                city = dc.nodeName ?: "",
-                                nick = dc.nickName ?: "",
-                                premium = dc.pro == 1,
-                            ) to (dc.status == 1 && (isPro || dc.pro != 1))
-                        }
-                    }.filter { it.second }
-                    .map { it.first }
+                        group.datacenters
+                            .filter { dc -> dc.status == 1 && (isPro || dc.pro != 1) }
+                            .map { dc ->
+                                TestCity(
+                                    id = dc.id,
+                                    country = location.name ?: "",
+                                    countryCode = location.countryCode ?: "",
+                                    city = dc.nodeName ?: "",
+                                    nick = dc.nickName ?: "",
+                                    premium = dc.pro == 1,
+                                )
+                            }
+                    }
             }
 
         suspend fun loadProtocols(): List<TestProtocol> =
@@ -203,13 +121,12 @@ class AutoScribeRunner
         fun clearResults() {
             if (isRunning) return
             _state.value = RunnerState()
+            scope.launch { store.save(emptyList()) }
         }
 
         fun start(
             cases: List<TestCase>,
-            stopOnFirstSuccess: Boolean,
-            skipTested: Boolean,
-            slow: Boolean,
+            options: RunOptions,
         ) {
             if (isRunning || cases.isEmpty()) return
             job =
@@ -218,17 +135,24 @@ class AutoScribeRunner
                     var keepConnected = false
                     val savedTweakMode = preferences.protocolTweaksMode
                     val savedPreset = preferences.selectedUnblockWgParam
+                    val savedRouting = preferences.serverRoutingMode
+                    val savedPadding = preferences.extraTlsPaddingEnabled
                     try {
                         val done = _state.value.results.map { it.case.key }.toSet()
-                        val queue = if (skipTested) cases.filterNot { it.key in done } else cases
-                        if (!skipTested) {
-                            _state.update { it.copy(results = it.results.filterNot { r -> cases.any { c -> c.key == r.case.key } }) }
+                        // Grouped by routing so the server list is refetched once per mode, not per test.
+                        val queue =
+                            (if (options.skipTested) cases.filterNot { it.key in done } else cases)
+                                .sortedBy { it.routing ?: "" }
+                        if (!options.skipTested) {
+                            val keys = cases.map { it.key }.toSet()
+                            _state.update { it.copy(results = it.results.filterNot { r -> r.case.key in keys }) }
                         }
                         queue.forEachIndexed { index, case ->
                             if (!isActive) return@forEachIndexed
-                            val result = runOne(case, index, queue.size, slow)
+                            val result = runOne(case, index, queue.size, options)
                             _state.update { it.copy(results = it.results + result) }
-                            if (stopOnFirstSuccess && result.outcome is TestOutcome.Works) {
+                            store.save(_state.value.results)
+                            if (options.stopOnFirstSuccess && result.outcome is TestOutcome.Works) {
                                 keepConnected = true
                                 return@launch
                             }
@@ -240,12 +164,18 @@ class AutoScribeRunner
                         logger.error("Run failed: ${e.message}")
                         _state.update { it.copy(phase = RunnerPhase.Error(e.message ?: e.javaClass.simpleName)) }
                     } finally {
-                        // A route kept connected keeps its own setting; anything else goes back.
+                        // A route kept connected keeps its own settings; anything else goes back.
                         if (!keepConnected) {
                             vpnController.disconnectAsync(USER_DISCONNECT)
                             preferences.protocolTweaksMode = savedTweakMode
                             savedPreset?.let { unblockWgParams.setSelectedUnblockWgParam(it) }
+                            preferences.extraTlsPaddingEnabled = savedPadding
+                            if (preferences.serverRoutingMode != savedRouting) {
+                                preferences.serverRoutingMode = savedRouting
+                                scope.launch(NonCancellable) { refreshServerList() }
+                            }
                         }
+                        store.save(_state.value.results)
                         if (_state.value.phase !is RunnerPhase.Error) {
                             _state.update { it.copy(phase = RunnerPhase.Finished(stoppedByUser)) }
                         }
@@ -257,13 +187,15 @@ class AutoScribeRunner
             job?.cancel()
         }
 
-        /** Connects to one route for real and stays there. */
+        /** Connects to one route for real and stays there, settings included. */
         fun connectTo(case: TestCase) {
             if (isRunning) return
             scope.launch {
-                selectCity(case.city)
+                if (!applyRouting(case.routing)) return@launch
                 applyTweak(case.tweak)
-                if (case.tweak != Tweak.AppSetting) preferences.isAntiCensorshipManualMode = true
+                case.padding?.let { preferences.extraTlsPaddingEnabled = it }
+                if (case.tweak != Tweak.AppSetting || case.routing != null) preferences.isAntiCensorshipManualMode = true
+                selectCity(case.city)
                 vpnController.connect(
                     source = ConnectSource.User,
                     protocolInformation = protocolInfo(case),
@@ -275,14 +207,23 @@ class AutoScribeRunner
             case: TestCase,
             index: Int,
             total: Int,
-            slow: Boolean,
+            options: RunOptions,
         ): TestResult {
             fun step(name: String) {
                 _state.update { it.copy(phase = RunnerPhase.Running(index + 1, total, case, name)) }
             }
+            if (case.routing != null && case.routing != preferences.serverRoutingMode) {
+                step("servers")
+                if (!applyRouting(case.routing)) return TestResult(case, TestOutcome.Fails("server list update failed"))
+            }
+            // The app would silently pick a sister city if this one is missing from the current list.
+            if (localDb.getServersByDatacenter(case.city.id).isEmpty()) {
+                return TestResult(case, TestOutcome.Fails("no servers in this list"))
+            }
             step("connect")
-            selectCity(case.city)
             applyTweak(case.tweak)
+            case.padding?.let { preferences.extraTlsPaddingEnabled = it }
+            selectCity(case.city)
             val id = UUID.randomUUID()
             vpnController.connect(
                 source = ConnectSource.User,
@@ -290,7 +231,7 @@ class AutoScribeRunner
                 protocolInformation = protocolInfo(case),
             )
             val settled =
-                withTimeoutOrNull(if (slow) SLOW_CAP_MS else CONNECT_TIMEOUT_MS) {
+                withTimeoutOrNull(if (options.slow) SLOW_CAP_MS else CONNECT_TIMEOUT_MS) {
                     stateManager.state.first { s ->
                         s.connectionId == id &&
                             (
@@ -298,24 +239,64 @@ class AutoScribeRunner
                                     (s.status == VPNState.Status.Disconnected && s.error?.error != VPNState.ErrorType.UserReconnect)
                             )
                     }
-                }
-            if (settled == null) {
-                return TestResult(case, TestOutcome.Fails("timeout"))
-            }
+                } ?: return TestResult(case, TestOutcome.Fails("timeout"))
             if (settled.status != VPNState.Status.Connected) {
-                val reason = settled.error?.error?.name ?: "disconnected"
-                return TestResult(case, TestOutcome.Fails(reason))
+                return TestResult(case, TestOutcome.Fails(settled.error?.error?.name ?: "disconnected"))
             }
             step("wait")
             delay(SETTLE_MS)
             step("ping")
             val (ping, loss) = measure()
-            return if (loss >= 100) {
-                TestResult(case, TestOutcome.Fails("no traffic"))
-            } else {
-                TestResult(case, TestOutcome.Works(ping, loss, settled.ip))
+            if (loss >= 100) return TestResult(case, TestOutcome.Fails("no traffic"))
+
+            var mbps: Double? = null
+            if (options.speed) {
+                step("speed")
+                mbps = downloadSpeed()
             }
+
+            var stableSeconds: Int? = null
+            var finalLoss = loss
+            if (options.stability) {
+                step("stability")
+                val start = System.currentTimeMillis()
+                val dropped =
+                    withTimeoutOrNull(STABILITY_MS) {
+                        stateManager.state.first { it.connectionId == id && it.status != VPNState.Status.Connected }
+                    }
+                if (dropped != null) {
+                    val held = ((System.currentTimeMillis() - start) / 1000).toInt()
+                    return TestResult(case, TestOutcome.Fails("dropped after ${held}s"))
+                }
+                step("ping")
+                val (_, lossAfter) = measure()
+                if (lossAfter >= 100) {
+                    return TestResult(case, TestOutcome.Fails("traffic stopped after ${STABILITY_MS / 1000}s"))
+                }
+                finalLoss = maxOf(loss, lossAfter)
+                stableSeconds = (STABILITY_MS / 1000).toInt()
+            }
+            return TestResult(case, TestOutcome.Works(ping, finalLoss, settled.ip, mbps, stableSeconds))
         }
+
+        /** Returns false when the server list for the new mode could not be fetched. */
+        private suspend fun applyRouting(routing: String?): Boolean {
+            if (routing == null || routing == preferences.serverRoutingMode) return true
+            // The previous test's tunnel may carry no traffic; fetch the list outside it.
+            if (stateManager.state.value.status != VPNState.Status.Disconnected) {
+                vpnController.disconnectAsync(USER_DISCONNECT)
+                withTimeoutOrNull(DISCONNECT_WAIT_MS) {
+                    stateManager.state.first { it.status == VPNState.Status.Disconnected }
+                }
+            }
+            preferences.serverRoutingMode = routing
+            return refreshServerList()
+        }
+
+        private suspend fun refreshServerList(): Boolean =
+            runCatching { serverListRepository.update() }
+                .onFailure { logger.warn("Server list update failed: ${it.message}") }
+                .isSuccess
 
         private fun selectCity(city: TestCity) {
             preferences.isConnectingToStaticIp = false
@@ -360,8 +341,7 @@ class AutoScribeRunner
                 val stats = Regex("(\\d+) packets transmitted, (\\d+) (packets )?received").find(out) ?: return null
                 val sent = stats.groupValues[1].toInt()
                 val got = stats.groupValues[2].toInt()
-                if (sent == 0) return null
-                if (got == 0) return null
+                if (sent == 0 || got == 0) return null
                 val avg =
                     Regex("= [\\d.]+/([\\d.]+)/")
                         .find(out)
@@ -387,13 +367,43 @@ class AutoScribeRunner
             return (if (times.isEmpty()) null else times.average().toInt()) to loss
         }
 
+        /** Mbps over at most [SPEED_MAX_MS]; null when too little arrived to mean anything. */
+        private suspend fun downloadSpeed(): Double? =
+            withContext(Dispatchers.IO) {
+                runCatching {
+                    val connection = URL(SPEED_URL).openConnection() as HttpURLConnection
+                    connection.connectTimeout = 8000
+                    connection.readTimeout = 8000
+                    try {
+                        val input = connection.inputStream
+                        val buffer = ByteArray(16 * 1024)
+                        val start = System.nanoTime()
+                        var total = 0L
+                        while (true) {
+                            val n = input.read(buffer)
+                            if (n < 0) break
+                            total += n
+                            if ((System.nanoTime() - start) / 1_000_000 > SPEED_MAX_MS) break
+                        }
+                        val seconds = (System.nanoTime() - start) / 1e9
+                        if (total < 64 * 1024 || seconds <= 0) null else Math.round(total * 8 / seconds / 1e5) / 10.0
+                    } finally {
+                        connection.disconnect()
+                    }
+                }.getOrNull()
+            }
+
         private companion object {
             const val CONNECT_TIMEOUT_MS = 45_000L
 
             /** Slow mode waits for the app's own verdict; this only guards against a hang. */
             const val SLOW_CAP_MS = 240_000L
             const val SETTLE_MS = 1_000L
+            const val DISCONNECT_WAIT_MS = 10_000L
+            const val STABILITY_MS = 45_000L
             const val SAMPLES = 5
             const val PING_HOST = "1.1.1.1"
+            const val SPEED_URL = "https://speed.cloudflare.com/__down?bytes=5000000"
+            const val SPEED_MAX_MS = 10_000L
         }
     }

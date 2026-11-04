@@ -43,4 +43,20 @@
     <string name="as_speed_normal_desc">بعد از ۴۵ ثانیه رد می‌شود</string>
     <string name="as_speed_slow">کند</string>
     <string name="as_speed_slow_desc">صبر می‌کند تا خود اپ بگوید اتصال برقرار نشد (حداکثر ۴ دقیقه)</string>
+    <string name="as_routing">مسیریابی سرور</string>
+    <string name="as_routing_desc">Alternate از سرورهای پشتیبان استفاده می‌کند: کندتر، ولی سخت‌تر مسدود می‌شود. با عوض شدن آن، فهرست سرورها دوباره گرفته می‌شود.</string>
+    <string name="as_routing_regular">Regular</string>
+    <string name="as_routing_alternate">Alternate</string>
+    <string name="as_padding">Extra TLS Padding</string>
+    <string name="as_padding_desc">روی تماس‌های اپ با API ویندسکرایب هنگام اتصال اثر دارد. اگر چیزی انتخاب نشود، تنظیم اپ استفاده می‌شود.</string>
+    <string name="as_on">روشن</string>
+    <string name="as_padding_on_short">padding روشن</string>
+    <string name="as_padding_off_short">padding خاموش</string>
+    <string name="as_speed_test">اندازه‌گیری سرعت دانلود</string>
+    <string name="as_stability">تست پایداری (۴۵ ثانیه ماندن و پینگ دوباره)</string>
+    <string name="as_step_servers">به‌روزرسانی فهرست سرورها</string>
+    <string name="as_step_speed">اندازه‌گیری سرعت</string>
+    <string name="as_step_stability">بررسی پایداری</string>
+    <string name="as_mbps">%1$s مگابیت</string>
+    <string name="as_stable">%1$d ثانیه پایدار</string>
 </resources>
