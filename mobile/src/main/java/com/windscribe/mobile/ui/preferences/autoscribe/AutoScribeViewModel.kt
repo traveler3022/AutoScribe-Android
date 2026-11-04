@@ -7,6 +7,9 @@ import com.windscribe.mobile.autoscribe.RunnerState
 import com.windscribe.mobile.autoscribe.TestCase
 import com.windscribe.mobile.autoscribe.TestCity
 import com.windscribe.mobile.autoscribe.TestProtocol
+import com.windscribe.mobile.autoscribe.Tweak
+import com.windscribe.mobile.autoscribe.TweakPreset
+import com.windscribe.vpn.apppreference.PreferencesKeyConstants
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -26,8 +29,28 @@ data class AutoScribeSelection(
     val selectedPorts: Map<String, Set<String>> = emptyMap(),
     val stopOnFirstSuccess: Boolean = false,
     val skipTested: Boolean = true,
+    val presets: List<TweakPreset> = emptyList(),
+    /** Anti-censorship variants to try: "off" and preset ids. Empty means the app's own setting. */
+    val tweakKeys: Set<String> = emptySet(),
+    /** Wait for the app's own verdict instead of the short timeout. */
+    val slowMode: Boolean = false,
     val loading: Boolean = true,
 ) {
+    private fun tweaksFor(protocol: String): List<Tweak> {
+        // IKEv2 ignores every anti-censorship option, so variants would only repeat the same test.
+        if (tweakKeys.isEmpty() || protocol == PreferencesKeyConstants.PROTO_IKev2) return listOf(Tweak.AppSetting)
+        val on = presets.filter { it.id in tweakKeys }
+        val list = mutableListOf<Tweak>()
+        if (OFF_KEY in tweakKeys) list += Tweak.Off
+        if (protocol == PreferencesKeyConstants.PROTO_WIRE_GUARD) {
+            on.forEach { list += Tweak.On(it) }
+        } else if (on.isNotEmpty()) {
+            // Presets are WireGuard parameters; elsewhere "on" is one setting.
+            list += Tweak.On(null)
+        }
+        return list.ifEmpty { listOf(Tweak.AppSetting) }
+    }
+
     /** Nothing ticked means every city, like the desktop tool. */
     val citiesToTest: List<TestCity>
         get() = if (selectedCityIds.isEmpty()) cities else cities.filter { it.id in selectedCityIds }
@@ -36,12 +59,14 @@ data class AutoScribeSelection(
         get() =
             citiesToTest.flatMap { city ->
                 protocols.flatMap { p ->
-                    selectedPorts[p.protocol].orEmpty().sortedBy { p.ports.indexOf(it) }.map { port ->
-                        TestCase(city, p.protocol, port)
+                    selectedPorts[p.protocol].orEmpty().sortedBy { p.ports.indexOf(it) }.flatMap { port ->
+                        tweaksFor(p.protocol).map { tweak -> TestCase(city, p.protocol, port, tweak) }
                     }
                 }
             }
 }
+
+const val OFF_KEY = "off"
 
 sealed class AutoScribeEvent {
     data object NeedsVpnPermission : AutoScribeEvent()
@@ -72,12 +97,15 @@ class AutoScribeViewModel
                 _selection.update { it.copy(loading = true) }
                 val cities = runner.loadCities()
                 val protocols = runner.loadProtocols()
+                val presets = runner.loadPresets()
                 _selection.update { current ->
                     val keptPorts =
                         current.selectedPorts.filterKeys { key -> protocols.any { it.protocol == key } }
                     current.copy(
                         cities = cities,
                         protocols = protocols,
+                        presets = presets,
+                        tweakKeys = current.tweakKeys.filter { k -> k == OFF_KEY || presets.any { it.id == k } }.toSet(),
                         selectedCityIds = current.selectedCityIds.filter { id -> cities.any { it.id == id } }.toSet(),
                         // First run: every protocol on, first port each.
                         selectedPorts =
@@ -143,6 +171,14 @@ class AutoScribeViewModel
             _selection.update { it.copy(skipTested = value) }
         }
 
+        fun toggleTweak(key: String) {
+            _selection.update { it.copy(tweakKeys = if (key in it.tweakKeys) it.tweakKeys - key else it.tweakKeys + key) }
+        }
+
+        fun setSlowMode(value: Boolean) {
+            _selection.update { it.copy(slowMode = value) }
+        }
+
         fun start() {
             val s = _selection.value
             val cases = s.cases
@@ -154,7 +190,7 @@ class AutoScribeViewModel
                 _events.tryEmit(AutoScribeEvent.NeedsVpnPermission)
                 return
             }
-            runner.start(cases, s.stopOnFirstSuccess, s.skipTested)
+            runner.start(cases, s.stopOnFirstSuccess, s.skipTested, s.slowMode)
         }
 
         fun stop() = runner.stop()

@@ -31,4 +31,16 @@
     <string name="as_nothing">حداقل یک پروتکل و پورت انتخاب کنید.</string>
     <string name="as_loading">در حال بارگذاری فهرست سرورها…</string>
     <string name="as_protocol_stats">%1$s: %2$d از %3$d موفق</string>
+    <string name="as_tweaks">ضدسانسور</string>
+    <string name="as_tweaks_desc">انتخاب کنید چه چیزهایی امتحان شود. اگر چیزی انتخاب نشود، تنظیم فعلی اپ استفاده می‌شود. روی IKEv2 اثری ندارد. بعد از تست، تنظیم شما برمی‌گردد.</string>
+    <string name="as_tweaks_no_presets">هنوز پریستی نیست. یک بار بخش Anti-censorship را در تنظیمات باز کنید تا اپ آن‌ها را دریافت کند.</string>
+    <string name="as_tweak_off">خاموش</string>
+    <string name="as_tweak_on_preset">روشن · %1$s</string>
+    <string name="as_tweak_off_short">ضدسانسور خاموش</string>
+    <string name="as_tweak_on_short">ضدسانسور روشن</string>
+    <string name="as_speed">سرعت تست</string>
+    <string name="as_speed_normal">عادی</string>
+    <string name="as_speed_normal_desc">بعد از ۴۵ ثانیه رد می‌شود</string>
+    <string name="as_speed_slow">کند</string>
+    <string name="as_speed_slow_desc">صبر می‌کند تا خود اپ بگوید اتصال برقرار نشد (حداکثر ۴ دقیقه)</string>
 </resources>
