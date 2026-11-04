@@ -1,0 +1,107 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  ~ Copyright (c) 2021 Windscribe Limited.
+  -->
+
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <uses-permission android:name="android.permission.CHANGE_NETWORK_STATE" />
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <uses-permission android:name="com.android.alarm.permission.SET_ALARM" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
+    <uses-permission android:name="android.permission.ACCESS_WIFI_STATE"/>
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <uses-permission
+        android:name="android.permission.QUERY_ALL_PACKAGES"
+        tools:ignore="QueryAllPackagesPermission" />
+
+    <uses-feature
+        android:name="android.hardware.location.gps"
+        android:required="false" />
+
+    <!--
+        No android:label here. This module is fused into windscribe-core for partner apps, and a
+        library that contributes application@label collides with the host's own: the merge fails
+        unless every consumer adds tools:replace. Branding belongs to whoever is being branded, so
+        each app declares its own.
+    -->
+    <application
+        android:extractNativeLibs="true"
+        android:fullBackupContent="false"
+        android:hardwareAccelerated="true"
+        android:supportsRtl="false"
+        tools:ignore="GoogleAppIndexingWarning"
+        android:networkSecurityConfig="@xml/network_security_config"
+        tools:targetApi="q">
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.provider"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/file_paths" />
+        </provider>
+        <receiver
+            android:name=".bootreceiver.WindscribeBootReceiver"
+            android:exported="true">
+            <intent-filter android:priority="999">
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.QUICKBOOT_POWERON" />
+                <!-- For HTC devices -->
+                <action android:name="com.htc.intent.action.QUICKBOOT_POWERON" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
+        </receiver>
+
+        <!--
+          The single VpnService. It owns the TUN for a whole session; protocol engines are plain
+          objects behind it and are swapped without the interface ever being torn down.
+
+          This is the ONLY declaration claiming the android.net.VpnService action, which is the
+          point: six VpnServices used to reach the merged manifest and five claimed that action, so
+          which one the system handed Always-on VPN was manifest-merge-order dependent.
+          See docs/architecture/VPN_BACKEND.md §2.
+        -->
+        <service
+            android:foregroundServiceType="specialUse"
+            android:name=".backend.tunnel.WindscribeVpnService"
+            android:exported="true"
+            android:permission="android.permission.BIND_VPN_SERVICE"
+            tools:ignore="ForegroundServicePermission">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="VPN tunnel service - maintains the encrypted VPN tunnel connection for user privacy and security" />
+            <intent-filter>
+                <action android:name="android.net.VpnService" />
+            </intent-filter>
+        </service>
+        <!-- DisconnectService is gone: the single service handles ACTION_DISCONNECT itself. -->
+        <service
+            android:name=".services.VpnTileService"
+            android:icon="@drawable/ic_tile_connect"
+            android:label="@string/app_name"
+            android:exported="true"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+        </service>
+
+        <!-- OpenVPNWrapperService is gone: OpenVPN is an engine now, not a service. -->
+        <!-- CharonVpnServiceWrapper is gone: IKEv2 is an engine now, not a service. -->
+        <!--
+          AutoConnectService is gone. It existed only because no VPN service was alive while
+          disconnected, so something else had to watch the network - which meant a handover between
+          two foreground services and two notification ids. WindscribeVpnService now stays alive and
+          idle (no TUN established, so no VPN network and no key icon) and owns the watching itself.
+          See docs/architecture/VPN_BACKEND.md §2.
+        -->
+    </application>
+
+</manifest>
