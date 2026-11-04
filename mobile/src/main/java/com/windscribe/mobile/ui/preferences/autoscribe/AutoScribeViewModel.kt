@@ -3,6 +3,7 @@ package com.windscribe.mobile.ui.preferences.autoscribe
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.windscribe.mobile.autoscribe.AutoScribeRunner
+import com.windscribe.mobile.autoscribe.RunOptions
 import com.windscribe.mobile.autoscribe.RunnerState
 import com.windscribe.mobile.autoscribe.TestCase
 import com.windscribe.mobile.autoscribe.TestCity
@@ -34,6 +35,12 @@ data class AutoScribeSelection(
     val tweakKeys: Set<String> = emptySet(),
     /** Wait for the app's own verdict instead of the short timeout. */
     val slowMode: Boolean = false,
+    /** `SERVER_ROUTING_REGULAR` / `_ALTERNATE` to try. Empty means the app's own setting. */
+    val routingKeys: Set<String> = emptySet(),
+    /** Extra TLS Padding values to try. Empty means the app's own setting. */
+    val paddingValues: Set<Boolean> = emptySet(),
+    val stabilityCheck: Boolean = false,
+    val speedTest: Boolean = true,
     val loading: Boolean = true,
 ) {
     private fun tweaksFor(protocol: String): List<Tweak> {
@@ -51,6 +58,12 @@ data class AutoScribeSelection(
         return list.ifEmpty { listOf(Tweak.AppSetting) }
     }
 
+    private val routingVariants: List<String?>
+        get() = routingKeys.toList().sorted().ifEmpty { listOf(null) }
+
+    private val paddingVariants: List<Boolean?>
+        get() = paddingValues.toList().sorted().ifEmpty { listOf(null) }
+
     /** Nothing ticked means every city, like the desktop tool. */
     val citiesToTest: List<TestCity>
         get() = if (selectedCityIds.isEmpty()) cities else cities.filter { it.id in selectedCityIds }
@@ -60,7 +73,11 @@ data class AutoScribeSelection(
             citiesToTest.flatMap { city ->
                 protocols.flatMap { p ->
                     selectedPorts[p.protocol].orEmpty().sortedBy { p.ports.indexOf(it) }.flatMap { port ->
-                        tweaksFor(p.protocol).map { tweak -> TestCase(city, p.protocol, port, tweak) }
+                        tweaksFor(p.protocol).flatMap { tweak ->
+                            routingVariants.flatMap { routing ->
+                                paddingVariants.map { padding -> TestCase(city, p.protocol, port, tweak, routing, padding) }
+                            }
+                        }
                     }
                 }
             }
@@ -179,6 +196,24 @@ class AutoScribeViewModel
             _selection.update { it.copy(slowMode = value) }
         }
 
+        fun toggleRouting(key: String) {
+            _selection.update { it.copy(routingKeys = if (key in it.routingKeys) it.routingKeys - key else it.routingKeys + key) }
+        }
+
+        fun togglePadding(value: Boolean) {
+            _selection.update {
+                it.copy(paddingValues = if (value in it.paddingValues) it.paddingValues - value else it.paddingValues + value)
+            }
+        }
+
+        fun setStabilityCheck(value: Boolean) {
+            _selection.update { it.copy(stabilityCheck = value) }
+        }
+
+        fun setSpeedTest(value: Boolean) {
+            _selection.update { it.copy(speedTest = value) }
+        }
+
         fun start() {
             val s = _selection.value
             val cases = s.cases
@@ -190,7 +225,16 @@ class AutoScribeViewModel
                 _events.tryEmit(AutoScribeEvent.NeedsVpnPermission)
                 return
             }
-            runner.start(cases, s.stopOnFirstSuccess, s.skipTested, s.slowMode)
+            runner.start(
+                cases,
+                RunOptions(
+                    stopOnFirstSuccess = s.stopOnFirstSuccess,
+                    skipTested = s.skipTested,
+                    slow = s.slowMode,
+                    stability = s.stabilityCheck,
+                    speed = s.speedTest,
+                ),
+            )
         }
 
         fun stop() = runner.stop()

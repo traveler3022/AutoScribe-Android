@@ -43,4 +43,20 @@
     <string name="as_speed_normal_desc">Gives up after 45 seconds</string>
     <string name="as_speed_slow">Slow</string>
     <string name="as_speed_slow_desc">Waits until the app itself says the connection failed (4 minute safety limit)</string>
+    <string name="as_routing">Server routing</string>
+    <string name="as_routing_desc">Alternate uses backup servers: slower, but harder to block. The server list is refetched when this changes.</string>
+    <string name="as_routing_regular">Regular</string>
+    <string name="as_routing_alternate">Alternate</string>
+    <string name="as_padding">Extra TLS padding</string>
+    <string name="as_padding_desc">Pads the app\'s calls to Windscribe\'s API, made while connecting. Nothing picked uses the app\'s setting.</string>
+    <string name="as_on">On</string>
+    <string name="as_padding_on_short">padding on</string>
+    <string name="as_padding_off_short">padding off</string>
+    <string name="as_speed_test">Measure download speed</string>
+    <string name="as_stability">Stability check (stay 45 s, ping again)</string>
+    <string name="as_step_servers">updating server list</string>
+    <string name="as_step_speed">measuring speed</string>
+    <string name="as_step_stability">checking stability</string>
+    <string name="as_mbps">%1$s Mbps</string>
+    <string name="as_stable">held %1$d s</string>
 </resources>
