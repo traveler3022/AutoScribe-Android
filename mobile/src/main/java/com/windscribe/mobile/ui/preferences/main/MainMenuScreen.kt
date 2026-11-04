@@ -104,6 +104,13 @@ fun MainMenuContent(
             )
             Spacer(modifier = Modifier.height(16.dp))
             MainMenuItem(
+                com.windscribe.mobile.R.string.as_title,
+                com.windscribe.mobile.R.drawable.ic_change_protocol,
+                Screen.AutoScribe.route,
+                hapticFeedbackEnabled,
+            )
+            Spacer(modifier = Modifier.height(16.dp))
+            MainMenuItem(
                 R.string.robert,
                 com.windscribe.mobile.R.drawable.ic_robert,
                 Screen.Robert.route,
