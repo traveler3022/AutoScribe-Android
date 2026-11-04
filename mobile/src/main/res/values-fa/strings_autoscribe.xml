@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="as_title">AutoScribe</string>
+    <string name="as_locations">مکان‌ها</string>
+    <string name="as_all_locations">همهٔ مکان‌ها (%1$d)</string>
+    <string name="as_selected_locations">%1$d انتخاب شده</string>
+    <string name="as_change">تغییر</string>
+    <string name="as_clear">پاک کردن</string>
+    <string name="as_done">تمام</string>
+    <string name="as_search">جستجوی کشور یا شهر</string>
+    <string name="as_protocols">پروتکل‌ها و پورت‌ها</string>
+    <string name="as_stop_first">توقف با اولین مسیر سالم</string>
+    <string name="as_skip_tested">رد کردن مسیرهای تست‌شده</string>
+    <string name="as_tests_count">%1$d تست</string>
+    <string name="as_start">شروع</string>
+    <string name="as_stop">توقف</string>
+    <string name="as_results">نتایج</string>
+    <string name="as_clear_results">پاک کردن نتایج</string>
+    <string name="as_connect">اتصال</string>
+    <string name="as_best">بهترین مسیر</string>
+    <string name="as_no_results">هنوز نتیجه‌ای نیست</string>
+    <string name="as_running">تست %1$d از %2$d</string>
+    <string name="as_step_connect">در حال اتصال</string>
+    <string name="as_step_wait">مکث</string>
+    <string name="as_step_ping">اندازه‌گیری پینگ</string>
+    <string name="as_finished">تمام شد</string>
+    <string name="as_stopped">متوقف شد</string>
+    <string name="as_works">%1$s میلی‌ثانیه · افت %2$d٪</string>
+    <string name="as_works_no_ping">کار می‌کند · افت %1$d٪</string>
+    <string name="as_needs_permission">یک بار از صفحهٔ اصلی وصل شوید تا اجازهٔ VPN داده شود، بعد دوباره شروع کنید.</string>
+    <string name="as_nothing">حداقل یک پروتکل و پورت انتخاب کنید.</string>
+    <string name="as_loading">در حال بارگذاری فهرست سرورها…</string>
+    <string name="as_protocol_stats">%1$s: %2$d از %3$d موفق</string>
+</resources>

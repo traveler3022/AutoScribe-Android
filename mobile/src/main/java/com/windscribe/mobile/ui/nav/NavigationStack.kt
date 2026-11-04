@@ -61,6 +61,7 @@ import com.windscribe.mobile.ui.preferences.main.MainMenuScreen
 import com.windscribe.mobile.ui.preferences.network_details.NetworkDetailScreen
 import com.windscribe.mobile.ui.preferences.network_options.NetworkOptionsScreen
 import com.windscribe.mobile.ui.preferences.robert.RobertScreen
+import com.windscribe.mobile.ui.preferences.autoscribe.AutoScribeScreen
 import com.windscribe.mobile.ui.preferences.split_tunnel.SplitTunnelScreen
 import com.windscribe.mobile.ui.preferences.ticket.TicketScreen
 import com.windscribe.mobile.ui.upgrade.UpgradeScreen
@@ -153,6 +154,9 @@ private fun NavGraphBuilder.addNavigationScreens() {
     }
     slidingComposable(route = Screen.Robert.route) {
         RobertScreen()
+    }
+    slidingComposable(route = Screen.AutoScribe.route) {
+        AutoScribeScreen()
     }
     slidingComposable(route = Screen.LookAndFeel.route) {
         LookAndFeelScreen()

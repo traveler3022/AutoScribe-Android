@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="as_title">AutoScribe</string>
+    <string name="as_locations">Locations</string>
+    <string name="as_all_locations">All locations (%1$d)</string>
+    <string name="as_selected_locations">%1$d selected</string>
+    <string name="as_change">Change</string>
+    <string name="as_clear">Clear</string>
+    <string name="as_done">Done</string>
+    <string name="as_search">Search country or city</string>
+    <string name="as_protocols">Protocols and ports</string>
+    <string name="as_stop_first">Stop at the first working route</string>
+    <string name="as_skip_tested">Skip routes already tested</string>
+    <string name="as_tests_count">%1$d tests</string>
+    <string name="as_start">Start</string>
+    <string name="as_stop">Stop</string>
+    <string name="as_results">Results</string>
+    <string name="as_clear_results">Clear results</string>
+    <string name="as_connect">Connect</string>
+    <string name="as_best">Best route</string>
+    <string name="as_no_results">No results yet</string>
+    <string name="as_running">Testing %1$d of %2$d</string>
+    <string name="as_step_connect">connecting</string>
+    <string name="as_step_wait">waiting</string>
+    <string name="as_step_ping">measuring ping</string>
+    <string name="as_finished">Finished</string>
+    <string name="as_stopped">Stopped</string>
+    <string name="as_works">%1$s ms · loss %2$d%%</string>
+    <string name="as_works_no_ping">works · loss %1$d%%</string>
+    <string name="as_needs_permission">Connect once from the home screen to grant VPN permission, then start again.</string>
+    <string name="as_nothing">Pick at least one protocol and port.</string>
+    <string name="as_loading">Loading server list…</string>
+    <string name="as_protocol_stats">%1$s: %2$d/%3$d worked</string>
+</resources>
