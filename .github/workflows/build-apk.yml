@@ -12,6 +12,8 @@ jobs:
   build:
     runs-on: ubuntu-latest
     timeout-minutes: 120
+    permissions:
+      contents: write
     steps:
       - uses: actions/checkout@v4
 
@@ -44,8 +46,28 @@ jobs:
           chmod +x ./gradlew
           ./gradlew :mobile:assembleFdroidDebug -PabiFilter=arm64-v8a --no-daemon --stacktrace
 
-      - uses: actions/upload-artifact@v4
-        with:
-          name: autoscribe-android-debug
-          path: mobile/build/outputs/apk/fdroid/debug/*.apk
-          if-no-files-found: error
+      - name: Publish debug APK to rolling release
+        if: success()
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          # Delete other leftover pre-releases (keep only debug-latest) to save storage.
+          gh release list --limit 20 --json tagName,isPrerelease \
+            --jq '.[] | select(.isPrerelease==true and .tagName!="debug-latest") | .tagName' \
+            | xargs -r -I{} gh release delete {} --yes --cleanup-tag || true
+          NOTES="$(printf 'Branch: %s\nCommit: %s\nBuilt: %s' \
+            "$GITHUB_REF_NAME" "${GITHUB_SHA:0:8}" "$(date -u '+%Y-%m-%d %H:%M UTC')")"
+          for attempt in 1 2 3; do
+            gh release delete debug-latest --yes --cleanup-tag || true
+            sleep 2
+            if gh release create debug-latest mobile/build/outputs/apk/fdroid/debug/*.apk \
+                --prerelease \
+                --title "Debug APK (latest)" \
+                --target "$GITHUB_SHA" \
+                --notes "$NOTES"; then
+              echo "Release published on attempt $attempt"
+              break
+            fi
+            echo "Release publish attempt $attempt failed; retrying in 10s…"
+            sleep 10
+          done
