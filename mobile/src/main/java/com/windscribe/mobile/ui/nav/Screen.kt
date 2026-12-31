@@ -55,6 +55,8 @@ sealed class Screen(
 
     object Robert : Screen("robert")
 
+    object AutoScribe : Screen("autoscribe")
+
     object LookAndFeel : Screen("look_and_feel")
 
     object HelpMe : Screen("help_me")

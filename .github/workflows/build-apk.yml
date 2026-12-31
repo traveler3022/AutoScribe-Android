@@ -1,0 +1,145 @@
+name: Build APK
+
+on:
+  push:
+  workflow_dispatch:
+    inputs:
+      build_type:
+        description: 'Build variant to assemble and publish'
+        required: false
+        default: 'release'
+        type: choice
+        options:
+          - release
+          - debug
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    permissions:
+      contents: write
+    env:
+      BUILD_TYPE: ${{ github.event.inputs.build_type || 'release' }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.21'
+          cache: false
+
+      - name: System packages
+        run: sudo apt-get update && sudo apt-get install -y swig ninja-build
+
+      - name: NDK and CMake
+        run: |
+          SDKM="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          yes | "$SDKM" --licenses > /dev/null || true
+          "$SDKM" --install "ndk;27.2.12479018" "cmake;3.22.1" > /dev/null
+          ls "$ANDROID_HOME/ndk"
+          echo "ANDROID_SDK_ROOT=$ANDROID_HOME" >> "$GITHUB_ENV"
+          echo "ANDROID_NDK=$ANDROID_HOME/ndk/27.2.12479018" >> "$GITHUB_ENV"
+
+      - uses: gradle/actions/setup-gradle@v4
+
+      - name: Configure release signing
+        if: env.BUILD_TYPE == 'release'
+        env:
+          SIGN_KEYSTORE_BASE64: ${{ secrets.SIGN_KEYSTORE_BASE64 }}
+          SIGN_KEY_ALIAS: ${{ secrets.SIGN_KEY_ALIAS }}
+          SIGN_STORE_PASSWORD: ${{ secrets.SIGN_STORE_PASSWORD }}
+          SIGN_KEY_PASSWORD: ${{ secrets.SIGN_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          if [ -z "$SIGN_KEYSTORE_BASE64" ] || [ -z "$SIGN_KEY_ALIAS" ] || [ -z "$SIGN_STORE_PASSWORD" ] || [ -z "$SIGN_KEY_PASSWORD" ]; then
+            echo "Missing one or more required SIGN_* GitHub Actions secrets" >&2
+            exit 1
+          fi
+          umask 077
+          printf '%s' "$SIGN_KEYSTORE_BASE64" | base64 -d > "$GITHUB_WORKSPACE/release.jks"
+          {
+            printf 'SIGN_KEY_FILE=%s/release.jks\n' "$GITHUB_WORKSPACE"
+            printf 'SIGN_KEY_ALIAS=%s\n' "$SIGN_KEY_ALIAS"
+            printf 'SIGN_STORE_PASSWORD=%s\n' "$SIGN_STORE_PASSWORD"
+            printf 'SIGN_KEY_PASSWORD=%s\n' "$SIGN_KEY_PASSWORD"
+          } > config/sign.properties
+
+      - name: Build fdroid release (arm64)
+        if: env.BUILD_TYPE == 'release'
+        run: |
+          chmod +x ./gradlew
+          ./gradlew :mobile:assembleFdroidRelease -PabiFilter=arm64-v8a --no-daemon --stacktrace
+
+      - name: Verify signed release APK
+        if: env.BUILD_TYPE == 'release'
+        run: |
+          set -euo pipefail
+          APK="$(ls mobile/build/outputs/apk/fdroid/release/*.apk | head -1)"
+          ls -lh "$APK"
+          APKSIGNER="$(ls "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -1)"
+          "$APKSIGNER" verify --print-certs "$APK"
+
+      - name: Build fdroid debug (arm64)
+        if: env.BUILD_TYPE == 'debug'
+        run: |
+          chmod +x ./gradlew
+          ./gradlew :mobile:assembleFdroidDebug -PabiFilter=arm64-v8a --no-daemon --stacktrace
+
+      - name: Cleanup signing files
+        if: always()
+        run: rm -f "$GITHUB_WORKSPACE/release.jks" config/sign.properties
+
+      - name: Publish APK to rolling release
+        if: success()
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          if [ "$BUILD_TYPE" = "release" ]; then
+            TAG="release-latest"
+            TITLE="Release APK (latest)"
+            APK_GLOB=(mobile/build/outputs/apk/fdroid/release/*.apk)
+            FLAGS=(--latest)
+          else
+            TAG="debug-latest"
+            TITLE="Debug APK (latest)"
+            APK_GLOB=(mobile/build/outputs/apk/fdroid/debug/*.apk)
+            FLAGS=(--prerelease)
+          fi
+
+          # Delete other leftover pre-releases (keep release-latest & debug-latest) to save storage.
+          gh release list --limit 20 --json tagName,isPrerelease \
+            --jq '.[] | select(.isPrerelease==true and .tagName!="debug-latest" and .tagName!="release-latest") | .tagName' \
+            | xargs -r -I{} gh release delete {} --yes --cleanup-tag || true
+
+          VER="$(sed -n 's/^extra\["appVersionName"\] = "\(.*\)"/\1/p' build.gradle.kts)"
+          NOTES="$(printf 'Variant: fdroid %s (arm64-v8a)\nVersion: %s\nBranch: %s\nCommit: %s\nBuilt: %s' \
+            "$BUILD_TYPE" "${VER:-unknown}" "$GITHUB_REF_NAME" "${GITHUB_SHA:0:8}" "$(date -u '+%Y-%m-%d %H:%M UTC')")"
+
+          published=0
+          for attempt in 1 2 3; do
+            gh release delete "$TAG" --yes --cleanup-tag || true
+            sleep 2
+            if gh release create "$TAG" "${APK_GLOB[@]}" \
+                "${FLAGS[@]}" \
+                --title "$TITLE" \
+                --target "$GITHUB_SHA" \
+                --notes "$NOTES"; then
+              echo "Release $TAG published on attempt $attempt"
+              published=1
+              break
+            fi
+            echo "Release publish attempt $attempt failed; retrying in 10s…"
+            sleep 10
+          done
+          [ "$published" -eq 1 ]
