@@ -84,14 +84,16 @@ class AutoScribeRunner
 
         suspend fun loadCities(): List<TestCity> =
             withContext(Dispatchers.IO) {
-                val isPro = userRepository.user.value?.isPro == true
+                val user = userRepository.user.value
+                val isPro = user?.isPro == true || preferences.userStatus == 1
                 localDb
                     .getAllLocationsAsync()
                     .sortedBy { it.location?.sortOrder ?: 0 }
                     .flatMap { group: LocationAndDatacenters ->
                         val location = group.location ?: return@flatMap emptyList()
+                        val hasAccess = isPro || user?.hasAlcAccess(location.countryCode) == true
                         group.datacenters
-                            .filter { dc -> dc.status == 1 && (isPro || dc.pro != 1) }
+                            .filter { dc -> dc.status == 1 && (hasAccess || dc.pro != 1) }
                             .map { dc ->
                                 TestCity(
                                     id = dc.id,
@@ -102,7 +104,7 @@ class AutoScribeRunner
                                     premium = dc.pro == 1,
                                 )
                             }
-                    }
+                    }.distinctBy { it.id }
             }
 
         suspend fun loadProtocols(): List<TestProtocol> =

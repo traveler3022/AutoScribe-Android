@@ -2,9 +2,12 @@ package com.windscribe.mobile.ui.preferences.autoscribe
 
 import PreferencesNavBar
 import android.widget.Toast
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -22,14 +25,18 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
-import androidx.compose.material3.FilterChip
+import androidx.compose.material3.CheckboxDefaults
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.RadioButton
+import androidx.compose.material3.RadioButtonDefaults
 import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TriStateCheckbox
@@ -43,6 +50,8 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.state.ToggleableState
@@ -59,15 +68,17 @@ import com.windscribe.mobile.autoscribe.TestOutcome
 import com.windscribe.mobile.autoscribe.TestResult
 import com.windscribe.mobile.autoscribe.Tweak
 import com.windscribe.mobile.autoscribe.ranked
-import com.windscribe.vpn.apppreference.PreferencesKeyConstants
 import com.windscribe.mobile.ui.common.PreferenceBackground
 import com.windscribe.mobile.ui.nav.LocalNavController
 import com.windscribe.mobile.ui.theme.AppColors
 import com.windscribe.mobile.ui.theme.font12
 import com.windscribe.mobile.ui.theme.font14
 import com.windscribe.mobile.ui.theme.font16
+import com.windscribe.mobile.ui.theme.isDark
+import com.windscribe.mobile.ui.theme.preferencesBackgroundColor
 import com.windscribe.mobile.ui.theme.preferencesSubtitleColor
 import com.windscribe.mobile.ui.theme.primaryTextColor
+import com.windscribe.vpn.apppreference.PreferencesKeyConstants
 
 @Composable
 fun AutoScribeScreen(viewModel: AutoScribeViewModel = hiltViewModel()) {
@@ -181,7 +192,8 @@ fun AutoScribeScreen(viewModel: AutoScribeViewModel = hiltViewModel()) {
                                 } else {
                                     stringResource(R.string.as_tests_count, pendingCount)
                                 }
-                            Button(
+                            AsPrimaryButton(
+                                text = stringResource(R.string.as_start) + " · " + countLabel,
                                 onClick = {
                                     val needsConfirm =
                                         pendingCount >= LARGE_RUN_THRESHOLD ||
@@ -193,17 +205,15 @@ fun AutoScribeScreen(viewModel: AutoScribeViewModel = hiltViewModel()) {
                                     }
                                 },
                                 modifier = Modifier.fillMaxWidth(),
-                            ) {
-                                Text(stringResource(R.string.as_start) + " · " + countLabel)
-                            }
+                            )
                             if (runner.results.isNotEmpty()) {
                                 Spacer(Modifier.height(8.dp))
-                                OutlinedButton(
+                                AsOutlinedButton(
+                                    text = stringResource(R.string.as_clear_all_results_count, runner.results.size),
                                     onClick = { confirmClearOpen = true },
+                                    color = AppColors.red,
                                     modifier = Modifier.fillMaxWidth(),
-                                ) {
-                                    Text(stringResource(R.string.as_clear_all_results_count, runner.results.size))
-                                }
+                                )
                             }
                         }
                     }
@@ -212,7 +222,11 @@ fun AutoScribeScreen(viewModel: AutoScribeViewModel = hiltViewModel()) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Title(stringResource(R.string.as_results), Modifier.weight(1f))
                         if (!running && runner.results.isNotEmpty()) {
-                            TextButton(onClick = { confirmClearOpen = true }) { Text(stringResource(R.string.as_clear_results)) }
+                            AsTextButton(
+                                text = stringResource(R.string.as_clear_results),
+                                onClick = { confirmClearOpen = true },
+                                color = AppColors.red,
+                            )
                         }
                     }
                 }
@@ -231,7 +245,7 @@ fun AutoScribeScreen(viewModel: AutoScribeViewModel = hiltViewModel()) {
                         )
                     }
                 }
-                val sorted = runner.results.ranked()
+                val sorted = remember(runner.results) { runner.results.ranked().distinctBy { it.case.key } }
                 if (sorted.isEmpty()) {
                     item { Subtitle(stringResource(R.string.as_no_results)) }
                 }
@@ -255,56 +269,35 @@ fun AutoScribeScreen(viewModel: AutoScribeViewModel = hiltViewModel()) {
     }
 
     if (!running && confirmClearOpen && runner.results.isNotEmpty()) {
-        AlertDialog(
-            onDismissRequest = { confirmClearOpen = false },
-            title = { Text(stringResource(R.string.as_clear_results_title)) },
-            text = { Text(stringResource(R.string.as_clear_results_message, runner.results.size)) },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        confirmClearOpen = false
-                        viewModel.clearResults()
-                    },
-                ) {
-                    Text(stringResource(R.string.as_clear))
-                }
+        AsConfirmDialog(
+            title = stringResource(R.string.as_clear_results_title),
+            message = stringResource(R.string.as_clear_results_message, runner.results.size),
+            confirmText = stringResource(R.string.as_clear),
+            confirmColor = AppColors.red,
+            onConfirm = {
+                confirmClearOpen = false
+                viewModel.clearResults()
             },
-            dismissButton = {
-                TextButton(onClick = { confirmClearOpen = false }) {
-                    Text(stringResource(R.string.as_cancel))
-                }
-            },
+            onDismiss = { confirmClearOpen = false },
         )
     }
 
     if (!running && confirmLargeRunOpen && pendingCount > 0) {
-        AlertDialog(
-            onDismissRequest = { confirmLargeRunOpen = false },
-            title = { Text(stringResource(R.string.as_large_run_title)) },
-            text = {
-                Text(
-                    if (selection.selectedCityIds.isEmpty()) {
-                        stringResource(R.string.as_large_run_all_message, pendingCount, selection.cities.size)
-                    } else {
-                        stringResource(R.string.as_large_run_selected_message, pendingCount, selection.selectedCityIds.size)
-                    },
-                )
+        AsConfirmDialog(
+            title = stringResource(R.string.as_large_run_title),
+            message =
+                if (selection.selectedCityIds.isEmpty()) {
+                    stringResource(R.string.as_large_run_all_message, pendingCount, selection.cities.size)
+                } else {
+                    stringResource(R.string.as_large_run_selected_message, pendingCount, selection.selectedCityIds.size)
+                },
+            confirmText = stringResource(R.string.as_start),
+            confirmColor = asAccentColor(),
+            onConfirm = {
+                confirmLargeRunOpen = false
+                viewModel.start()
             },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        confirmLargeRunOpen = false
-                        viewModel.start()
-                    },
-                ) {
-                    Text(stringResource(R.string.as_start))
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { confirmLargeRunOpen = false }) {
-                    Text(stringResource(R.string.as_cancel))
-                }
-            },
+            onDismiss = { confirmLargeRunOpen = false },
         )
     }
 }
@@ -321,9 +314,10 @@ private fun LocationsCard(
     onToggleCity: (Int) -> Unit,
     onClear: () -> Unit,
 ) {
-    val selectedCities = remember(selection.cities, selection.selectedCityIds) {
-        selection.cities.filter { it.id in selection.selectedCityIds }
-    }
+    val selectedCities =
+        remember(selection.cities, selection.selectedCityIds) {
+            selection.cities.filter { it.id in selection.selectedCityIds }
+        }
     Card {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
@@ -337,21 +331,30 @@ private fun LocationsCard(
                 )
             }
             if (selectedCities.isNotEmpty()) {
-                TextButton(onClick = onClear) { Text(stringResource(R.string.as_clear)) }
+                AsTextButton(
+                    text = stringResource(R.string.as_clear),
+                    onClick = onClear,
+                    color = AppColors.red,
+                )
+                Spacer(Modifier.width(4.dp))
             }
-            TextButton(onClick = onOpenPicker) { Text(stringResource(R.string.as_change)) }
+            AsOutlinedButton(
+                text = stringResource(R.string.as_change),
+                onClick = onOpenPicker,
+                color = asAccentColor(),
+            )
         }
         if (selectedCities.isNotEmpty()) {
-            Spacer(Modifier.height(6.dp))
+            Spacer(Modifier.height(8.dp))
             FlowRow(
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 selectedCities.take(MAX_LOCATION_CHIPS).forEach { city ->
-                    FilterChip(
+                    AsChip(
                         selected = true,
+                        label = "${city.countryCode} · ${city.city} ${city.nick} ×",
                         onClick = { onToggleCity(city.id) },
-                        label = { Text("${city.countryCode} · ${city.city} ${city.nick} ×") },
                     )
                 }
                 if (selectedCities.size > MAX_LOCATION_CHIPS) {
@@ -376,26 +379,28 @@ private fun AllRoutesCard(
     Card {
         Title(stringResource(R.string.as_all_routes))
         Subtitle(stringResource(R.string.as_all_routes_desc))
-        Spacer(Modifier.height(6.dp))
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            FilterChip(
+        Spacer(Modifier.height(8.dp))
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            AsChip(
                 selected = selection.isAllRoutesFast,
+                label = stringResource(R.string.as_all_routes_fast),
                 onClick = { onSelectAllRoutes(false) },
-                label = { Text(stringResource(R.string.as_all_routes_fast)) },
             )
-            FilterChip(
+            AsChip(
                 selected = selection.isAllRoutesFull,
+                label = stringResource(R.string.as_all_routes_full),
                 onClick = { onSelectAllRoutes(true) },
-                label = { Text(stringResource(R.string.as_all_routes_full)) },
             )
         }
         if (selection.presets.isEmpty()) {
-            Spacer(Modifier.height(4.dp))
+            Spacer(Modifier.height(6.dp))
             Subtitle(stringResource(R.string.as_tweaks_no_presets))
         }
     }
 }
-
 
 @Composable
 private fun StatusCard(
@@ -412,10 +417,17 @@ private fun StatusCard(
                 Spacer(Modifier.height(8.dp))
                 LinearProgressIndicator(
                     progress = { (phase.index - 1).toFloat() / phase.total.coerceAtLeast(1) },
+                    color = asAccentColor(),
+                    trackColor = MaterialTheme.colorScheme.primaryTextColor.copy(alpha = 0.15f),
                     modifier = Modifier.fillMaxWidth(),
                 )
                 Spacer(Modifier.height(8.dp))
-                Button(onClick = onStop, modifier = Modifier.fillMaxWidth()) { Text(stringResource(R.string.as_stop)) }
+                AsOutlinedButton(
+                    text = stringResource(R.string.as_stop),
+                    onClick = onStop,
+                    color = AppColors.red,
+                    modifier = Modifier.fillMaxWidth(),
+                )
             }
         }
 
@@ -470,48 +482,60 @@ private fun TweakCard(
     Card {
         Title(stringResource(R.string.as_tweaks))
         Subtitle(stringResource(R.string.as_tweaks_desc))
-        Spacer(Modifier.height(6.dp))
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            FilterChip(
+        Spacer(Modifier.height(8.dp))
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            AsChip(
                 selected = OFF_KEY in selection.tweakKeys,
+                label = stringResource(R.string.as_tweak_off),
                 onClick = { onToggle(OFF_KEY) },
-                label = { Text(stringResource(R.string.as_tweak_off)) },
             )
             selection.presets.forEach { preset ->
-                FilterChip(
+                AsChip(
                     selected = preset.id in selection.tweakKeys,
+                    label = stringResource(R.string.as_tweak_on_preset, preset.title),
                     onClick = { onToggle(preset.id) },
-                    label = { Text(stringResource(R.string.as_tweak_on_preset, preset.title)) },
                 )
             }
         }
         if (selection.presets.isEmpty()) {
+            Spacer(Modifier.height(4.dp))
             Subtitle(stringResource(R.string.as_tweaks_no_presets))
         }
-        Spacer(Modifier.height(10.dp))
+        Spacer(Modifier.height(12.dp))
         Text(stringResource(R.string.as_routing), style = font14, color = MaterialTheme.colorScheme.primaryTextColor)
         Subtitle(stringResource(R.string.as_routing_desc))
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        Spacer(Modifier.height(6.dp))
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
             listOf(
                 PreferencesKeyConstants.SERVER_ROUTING_REGULAR to R.string.as_routing_regular,
                 PreferencesKeyConstants.SERVER_ROUTING_ALTERNATE to R.string.as_routing_alternate,
             ).forEach { (key, label) ->
-                FilterChip(
+                AsChip(
                     selected = key in selection.routingKeys,
+                    label = stringResource(label),
                     onClick = { onToggleRouting(key) },
-                    label = { Text(stringResource(label)) },
                 )
             }
         }
-        Spacer(Modifier.height(10.dp))
+        Spacer(Modifier.height(12.dp))
         Text(stringResource(R.string.as_padding), style = font14, color = MaterialTheme.colorScheme.primaryTextColor)
         Subtitle(stringResource(R.string.as_padding_desc))
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        Spacer(Modifier.height(6.dp))
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
             listOf(false to R.string.as_tweak_off, true to R.string.as_on).forEach { (value, label) ->
-                FilterChip(
+                AsChip(
                     selected = value in selection.paddingValues,
+                    label = stringResource(label),
                     onClick = { onTogglePadding(value) },
-                    label = { Text(stringResource(label)) },
                 )
             }
         }
@@ -532,7 +556,15 @@ private fun SpeedOption(
             .padding(vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        RadioButton(selected = selected, onClick = onClick)
+        RadioButton(
+            selected = selected,
+            onClick = onClick,
+            colors =
+                RadioButtonDefaults.colors(
+                    selectedColor = asAccentColor(),
+                    unselectedColor = MaterialTheme.colorScheme.primaryTextColor.copy(alpha = 0.55f),
+                ),
+        )
         Column {
             Text(title, style = font14, color = MaterialTheme.colorScheme.primaryTextColor)
             Subtitle(description)
@@ -563,42 +595,57 @@ private fun ProtocolCard(
 ) {
     Card {
         Title(stringResource(R.string.as_protocols))
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            FilterChip(
+        Spacer(Modifier.height(8.dp))
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            AsChip(
                 selected = selection.allProtocolsAndPortsSelected,
+                label = stringResource(R.string.as_all_protocols_ports),
                 onClick = onSelectAll,
-                label = { Text(stringResource(R.string.as_all_protocols_ports)) },
             )
-            FilterChip(
+            AsChip(
                 selected = false,
+                label = stringResource(R.string.as_first_port_each),
                 onClick = onSelectFirstEach,
-                label = { Text(stringResource(R.string.as_first_port_each)) },
             )
         }
-        Spacer(Modifier.height(4.dp))
+        Spacer(Modifier.height(6.dp))
         selection.protocols.forEach { protocol ->
             val chosen = selection.selectedPorts[protocol.protocol]
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Checkbox(checked = chosen != null, onCheckedChange = { onToggleProtocol(protocol.protocol) })
+            Row(
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .clickable { onToggleProtocol(protocol.protocol) },
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Checkbox(
+                    checked = chosen != null,
+                    onCheckedChange = { onToggleProtocol(protocol.protocol) },
+                    colors = asCheckboxColors(),
+                )
                 Text(protocol.title, style = font16, color = MaterialTheme.colorScheme.primaryTextColor)
             }
             if (chosen != null) {
                 FlowRow(
-                    modifier = Modifier.padding(start = 12.dp),
+                    modifier = Modifier.padding(start = 12.dp, bottom = 6.dp),
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
                     if (protocol.ports.size > 1) {
-                        FilterChip(
+                        AsChip(
                             selected = chosen.containsAll(protocol.ports),
+                            label = stringResource(R.string.as_all_ports),
                             onClick = { onToggleAllPorts(protocol.protocol) },
-                            label = { Text(stringResource(R.string.as_all_ports)) },
                         )
                     }
                     protocol.ports.forEach { port ->
-                        FilterChip(
+                        AsChip(
                             selected = port in chosen,
+                            label = port,
                             onClick = { onTogglePort(protocol.protocol, port) },
-                            label = { Text(port) },
                         )
                     }
                 }
@@ -652,7 +699,12 @@ private fun ResultRow(
             )
         }
         if (works != null) {
-            TextButton(onClick = onConnect, enabled = enabled) { Text(stringResource(R.string.as_connect)) }
+            AsTextButton(
+                text = stringResource(R.string.as_connect),
+                onClick = onConnect,
+                enabled = enabled,
+                color = asActionTextColor(),
+            )
         }
     }
 }
@@ -671,6 +723,8 @@ private fun LocationPicker(
     var query by remember { mutableStateOf("") }
     var showSelectedOnly by remember { mutableStateOf(false) }
     var expanded by remember { mutableStateOf(emptySet<String>()) }
+    val accent = asAccentColor()
+    val textColor = MaterialTheme.colorScheme.primaryTextColor
     Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         PreferenceBackground {
             Column(
@@ -685,22 +739,38 @@ private fun LocationPicker(
                     value = query,
                     onValueChange = { query = it },
                     singleLine = true,
-                    placeholder = { Text(stringResource(R.string.as_search)) },
+                    textStyle = font14.copy(color = textColor),
+                    placeholder = { Text(stringResource(R.string.as_search), style = font14, color = textColor.copy(alpha = 0.50f)) },
+                    colors =
+                        OutlinedTextFieldDefaults.colors(
+                            focusedTextColor = textColor,
+                            unfocusedTextColor = textColor,
+                            cursorColor = accent,
+                            focusedBorderColor = accent,
+                            unfocusedBorderColor = textColor.copy(alpha = 0.35f),
+                            focusedContainerColor = textColor.copy(alpha = 0.04f),
+                            unfocusedContainerColor = textColor.copy(alpha = 0.04f),
+                        ),
+                    shape = RoundedCornerShape(10.dp),
                     modifier = Modifier.fillMaxWidth(),
                 )
-                Spacer(Modifier.height(6.dp))
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    FilterChip(
+                Spacer(Modifier.height(8.dp))
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    AsChip(
                         selected = !showSelectedOnly,
+                        label = stringResource(R.string.as_all_filter, cities.size),
                         onClick = { showSelectedOnly = false },
-                        label = { Text(stringResource(R.string.as_all_filter, cities.size)) },
                     )
-                    FilterChip(
+                    AsChip(
                         selected = showSelectedOnly,
+                        label = stringResource(R.string.as_selected_only, selected.size),
                         onClick = { showSelectedOnly = true },
-                        label = { Text(stringResource(R.string.as_selected_only, selected.size)) },
                     )
                 }
+                Spacer(Modifier.height(6.dp))
                 val q = query.trim()
                 val groups =
                     cities
@@ -722,8 +792,9 @@ private fun LocationPicker(
                             }
                         }
                     }
-                    groups.forEach { (country, list) ->
-                        val code = country.first
+                    groups.forEach { (country, rawList) ->
+                        val list = rawList.distinctBy { it.id }
+                        val groupKey = "${country.first}|${country.second}"
                         val visibleIds = list.map { it.id }.toSet()
                         val checkedInVisible = list.count { it.id in selected }
                         val toggleState =
@@ -732,44 +803,49 @@ private fun LocationPicker(
                                 checkedInVisible > 0 -> ToggleableState.Indeterminate
                                 else -> ToggleableState.Off
                             }
-                        val isExpanded = code in expanded || q.isNotEmpty() || showSelectedOnly
-                        item(key = "c_$code") {
+                        val isExpanded = groupKey in expanded || q.isNotEmpty() || showSelectedOnly
+                        item(key = "c_$groupKey") {
                             Row(
                                 Modifier
                                     .fillMaxWidth()
                                     .heightIn(min = 44.dp)
-                                    .clickable { expanded = if (code in expanded) expanded - code else expanded + code },
+                                    .clickable { expanded = if (groupKey in expanded) expanded - groupKey else expanded + groupKey },
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
                                 TriStateCheckbox(
                                     state = toggleState,
                                     onClick = { onSetCities(visibleIds, checkedInVisible != list.size) },
+                                    colors = asCheckboxColors(),
                                 )
                                 Text(
                                     "${country.second} ($checkedInVisible/${list.size})",
                                     style = font16,
-                                    color = MaterialTheme.colorScheme.primaryTextColor,
+                                    color = textColor,
                                     modifier = Modifier.weight(1f),
                                 )
-                                Text(if (isExpanded) "▾" else "▸", color = MaterialTheme.colorScheme.primaryTextColor)
+                                Text(if (isExpanded) "▾" else "▸", color = textColor)
                                 Spacer(Modifier.width(8.dp))
                             }
                         }
                         if (isExpanded) {
-                            items(list, key = { "d_${it.id}" }) { city ->
+                            items(list, key = { "d_${groupKey}_${it.id}" }) { city ->
                                 val workingCount = workingByCity[city.id] ?: 0
                                 Row(
                                     Modifier
                                         .fillMaxWidth()
-                                        .padding(start = 32.dp)
+                                        .padding(start = 28.dp)
                                         .clickable { onToggleCity(city.id) },
                                     verticalAlignment = Alignment.CenterVertically,
                                 ) {
-                                    Checkbox(checked = city.id in selected, onCheckedChange = { onToggleCity(city.id) })
+                                    Checkbox(
+                                        checked = city.id in selected,
+                                        onCheckedChange = { onToggleCity(city.id) },
+                                        colors = asCheckboxColors(),
+                                    )
                                     Text(
                                         "${city.city} ${city.nick}" + if (city.premium) " ★" else "",
                                         style = font14,
-                                        color = MaterialTheme.colorScheme.primaryTextColor,
+                                        color = textColor,
                                         modifier = Modifier.weight(1f),
                                     )
                                     if (workingCount > 0) {
@@ -785,8 +861,13 @@ private fun LocationPicker(
                         }
                     }
                 }
+                Spacer(Modifier.height(8.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    TextButton(onClick = onClear) { Text(stringResource(R.string.as_clear)) }
+                    AsTextButton(
+                        text = stringResource(R.string.as_clear),
+                        onClick = onClear,
+                        color = AppColors.red,
+                    )
                     Spacer(Modifier.weight(1f))
                     Subtitle(
                         if (selected.isEmpty()) {
@@ -796,7 +877,10 @@ private fun LocationPicker(
                         },
                     )
                     Spacer(Modifier.width(12.dp))
-                    Button(onClick = onDismiss) { Text(stringResource(R.string.as_done)) }
+                    AsPrimaryButton(
+                        text = stringResource(R.string.as_done),
+                        onClick = onDismiss,
+                    )
                 }
             }
         }
@@ -804,11 +888,160 @@ private fun LocationPicker(
 }
 
 @Composable
+private fun asAccentColor(): Color = if (MaterialTheme.colorScheme.isDark) AppColors.neonGreen else AppColors.primaryBlue
+
+@Composable
+private fun asOnAccentColor(): Color = if (MaterialTheme.colorScheme.isDark) AppColors.deepBlue else AppColors.white
+
+@Composable
+private fun asActionTextColor(): Color = if (MaterialTheme.colorScheme.isDark) AppColors.cyberBlue else AppColors.primaryBlue
+
+@Composable
+private fun asCheckboxColors() =
+    CheckboxDefaults.colors(
+        checkmarkColor = asOnAccentColor(),
+        checkedColor = asAccentColor(),
+        uncheckedColor = MaterialTheme.colorScheme.primaryTextColor.copy(alpha = 0.55f),
+    )
+
+@Composable
+private fun AsChip(
+    selected: Boolean,
+    label: String,
+    onClick: () -> Unit,
+) {
+    val accent = asAccentColor()
+    val onAccent = asOnAccentColor()
+    val textColor = MaterialTheme.colorScheme.primaryTextColor
+    val shape = RoundedCornerShape(8.dp)
+    Box(
+        modifier =
+            Modifier
+                .clip(shape)
+                .background(if (selected) accent else textColor.copy(alpha = 0.07f), shape)
+                .border(1.dp, if (selected) accent else textColor.copy(alpha = 0.30f), shape)
+                .clickable(onClick = onClick)
+                .padding(horizontal = 12.dp, vertical = 7.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text = label,
+            style = font12.copy(fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal),
+            color = if (selected) onAccent else textColor,
+        )
+    }
+}
+
+@Composable
+private fun AsPrimaryButton(
+    text: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Button(
+        onClick = onClick,
+        shape = RoundedCornerShape(10.dp),
+        colors =
+            ButtonDefaults.buttonColors(
+                containerColor = asAccentColor(),
+                contentColor = asOnAccentColor(),
+            ),
+        modifier = modifier,
+    ) {
+        Text(text, style = font14.copy(fontWeight = FontWeight.SemiBold))
+    }
+}
+
+@Composable
+private fun AsOutlinedButton(
+    text: String,
+    onClick: () -> Unit,
+    color: Color,
+    modifier: Modifier = Modifier,
+) {
+    OutlinedButton(
+        onClick = onClick,
+        shape = RoundedCornerShape(10.dp),
+        border = BorderStroke(1.dp, color.copy(alpha = 0.80f)),
+        colors = ButtonDefaults.outlinedButtonColors(contentColor = color),
+        modifier = modifier,
+    ) {
+        Text(text, style = font14.copy(fontWeight = FontWeight.Medium))
+    }
+}
+
+@Composable
+private fun AsTextButton(
+    text: String,
+    onClick: () -> Unit,
+    color: Color,
+    enabled: Boolean = true,
+) {
+    TextButton(
+        onClick = onClick,
+        enabled = enabled,
+        colors =
+            ButtonDefaults.textButtonColors(
+                contentColor = color,
+                disabledContentColor = color.copy(alpha = 0.38f),
+            ),
+    ) {
+        Text(text, style = font14.copy(fontWeight = FontWeight.Medium))
+    }
+}
+
+@Composable
+private fun AsConfirmDialog(
+    title: String,
+    message: String,
+    confirmText: String,
+    confirmColor: Color,
+    onConfirm: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val textColor = MaterialTheme.colorScheme.primaryTextColor
+    AlertDialog(
+        shape = RoundedCornerShape(16.dp),
+        onDismissRequest = onDismiss,
+        containerColor = MaterialTheme.colorScheme.preferencesBackgroundColor,
+        modifier =
+            Modifier.border(
+                width = 1.dp,
+                color = textColor.copy(alpha = 0.15f),
+                shape = RoundedCornerShape(16.dp),
+            ),
+        title = {
+            Text(
+                text = title,
+                style = font16.copy(fontWeight = FontWeight.SemiBold),
+                color = textColor,
+            )
+        },
+        text = {
+            Text(
+                text = message,
+                style = font14,
+                color = textColor,
+            )
+        },
+        confirmButton = {
+            AsTextButton(text = confirmText, onClick = onConfirm, color = confirmColor)
+        },
+        dismissButton = {
+            AsTextButton(text = stringResource(R.string.as_cancel), onClick = onDismiss, color = textColor.copy(alpha = 0.80f))
+        },
+    )
+}
+
+@Composable
 private fun Card(content: @Composable () -> Unit) {
+    val textColor = MaterialTheme.colorScheme.primaryTextColor
+    val shape = RoundedCornerShape(12.dp)
     Column(
         Modifier
             .fillMaxWidth()
-            .background(MaterialTheme.colorScheme.primaryTextColor.copy(alpha = 0.05f), RoundedCornerShape(12.dp))
+            .background(textColor.copy(alpha = 0.06f), shape)
+            .border(1.dp, textColor.copy(alpha = 0.10f), shape)
             .padding(14.dp),
     ) { content() }
 }
@@ -832,8 +1065,29 @@ private fun SwitchRow(
     checked: Boolean,
     onChange: (Boolean) -> Unit,
 ) {
-    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        Text(text, style = font14, color = MaterialTheme.colorScheme.primaryTextColor, modifier = Modifier.weight(1f))
-        Switch(checked = checked, onCheckedChange = onChange)
+    val accent = asAccentColor()
+    val onAccent = asOnAccentColor()
+    val textColor = MaterialTheme.colorScheme.primaryTextColor
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .clickable { onChange(!checked) }
+            .padding(vertical = 2.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(text, style = font14, color = textColor, modifier = Modifier.weight(1f))
+        Switch(
+            checked = checked,
+            onCheckedChange = onChange,
+            colors =
+                SwitchDefaults.colors(
+                    checkedThumbColor = onAccent,
+                    checkedTrackColor = accent,
+                    checkedBorderColor = accent,
+                    uncheckedThumbColor = textColor.copy(alpha = 0.75f),
+                    uncheckedTrackColor = textColor.copy(alpha = 0.12f),
+                    uncheckedBorderColor = textColor.copy(alpha = 0.40f),
+                ),
+        )
     }
 }

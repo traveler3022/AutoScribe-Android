@@ -106,7 +106,7 @@ data class AutoScribeSelection(
                         }
                     }
                 }
-            }
+            }.distinctBy { it.key }
 }
 
 const val OFF_KEY = "off"

@@ -4,7 +4,7 @@
     <string name="as_locations">Locations</string>
     <string name="as_all_locations">All locations (%1$d)</string>
     <string name="as_selected_locations">%1$d selected</string>
-    <string name="as_change">Change</string>
+    <string name="as_change">Select countries</string>
     <string name="as_clear">Clear</string>
     <string name="as_done">Done</string>
     <string name="as_search">Search country or city</string>
