@@ -20,16 +20,19 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.TriStateCheckbox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -42,6 +45,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
@@ -72,8 +76,25 @@ fun AutoScribeScreen(viewModel: AutoScribeViewModel = hiltViewModel()) {
     val navController = LocalNavController.current
     val context = LocalContext.current
     var pickerOpen by rememberSaveable { mutableStateOf(false) }
+    var confirmClearOpen by rememberSaveable { mutableStateOf(false) }
+    var confirmLargeRunOpen by rememberSaveable { mutableStateOf(false) }
     val permissionText = stringResource(R.string.as_needs_permission)
     val nothingText = stringResource(R.string.as_nothing)
+    val allTestedText = stringResource(R.string.as_all_already_tested)
+
+    val doneKeys = remember(runner.results) { runner.results.map { it.case.key }.toSet() }
+    val allCasesCount = remember(selection) { selection.cases.size }
+    val pendingCount =
+        remember(selection, doneKeys) {
+            if (selection.skipTested) selection.cases.count { it.key !in doneKeys } else selection.cases.size
+        }
+    val workingByCity =
+        remember(runner.results) {
+            runner.results
+                .filter { it.outcome is TestOutcome.Works }
+                .groupingBy { it.case.city.id }
+                .eachCount()
+        }
 
     LaunchedEffect(Unit) {
         viewModel.events.collect { event ->
@@ -81,6 +102,7 @@ fun AutoScribeScreen(viewModel: AutoScribeViewModel = hiltViewModel()) {
                 when (event) {
                     AutoScribeEvent.NeedsVpnPermission -> permissionText
                     AutoScribeEvent.NothingToTest -> nothingText
+                    AutoScribeEvent.AllAlreadyTested -> allTestedText
                 }
             Toast.makeText(context, text, Toast.LENGTH_LONG).show()
         }
@@ -102,27 +124,27 @@ fun AutoScribeScreen(viewModel: AutoScribeViewModel = hiltViewModel()) {
                 item { StatusCard(runner, onStop = viewModel::stop, onConnect = viewModel::connect) }
                 if (!running) {
                     item {
-                        Card {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Column(Modifier.weight(1f)) {
-                                    Title(stringResource(R.string.as_locations))
-                                    Subtitle(
-                                        if (selection.selectedCityIds.isEmpty()) {
-                                            stringResource(R.string.as_all_locations, selection.cities.size)
-                                        } else {
-                                            stringResource(R.string.as_selected_locations, selection.selectedCityIds.size)
-                                        },
-                                    )
-                                }
-                                TextButton(onClick = { pickerOpen = true }) { Text(stringResource(R.string.as_change)) }
-                            }
-                        }
+                        LocationsCard(
+                            selection = selection,
+                            onOpenPicker = { pickerOpen = true },
+                            onToggleCity = viewModel::toggleCity,
+                            onClear = viewModel::clearCities,
+                        )
+                    }
+                    item {
+                        AllRoutesCard(
+                            selection = selection,
+                            onSelectAllRoutes = viewModel::selectAllRoutes,
+                        )
                     }
                     item {
                         ProtocolCard(
                             selection = selection,
                             onToggleProtocol = viewModel::toggleProtocol,
                             onTogglePort = viewModel::togglePort,
+                            onToggleAllPorts = viewModel::toggleAllPortsForProtocol,
+                            onSelectAll = viewModel::selectAllProtocolsAndPorts,
+                            onSelectFirstEach = viewModel::selectFirstPortEach,
                         )
                     }
                     item {
@@ -152,8 +174,37 @@ fun AutoScribeScreen(viewModel: AutoScribeViewModel = hiltViewModel()) {
                         }
                     }
                     item {
-                        Button(onClick = viewModel::start, modifier = Modifier.fillMaxWidth()) {
-                            Text(stringResource(R.string.as_start) + " · " + stringResource(R.string.as_tests_count, selection.cases.size))
+                        Column(Modifier.fillMaxWidth()) {
+                            val countLabel =
+                                if (selection.skipTested && pendingCount != allCasesCount) {
+                                    stringResource(R.string.as_tests_remaining, pendingCount, allCasesCount)
+                                } else {
+                                    stringResource(R.string.as_tests_count, pendingCount)
+                                }
+                            Button(
+                                onClick = {
+                                    val needsConfirm =
+                                        pendingCount >= LARGE_RUN_THRESHOLD ||
+                                            (selection.selectedCityIds.isEmpty() && pendingCount >= ALL_LOCATIONS_WARN_THRESHOLD)
+                                    if (needsConfirm) {
+                                        confirmLargeRunOpen = true
+                                    } else {
+                                        viewModel.start()
+                                    }
+                                },
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Text(stringResource(R.string.as_start) + " · " + countLabel)
+                            }
+                            if (runner.results.isNotEmpty()) {
+                                Spacer(Modifier.height(8.dp))
+                                OutlinedButton(
+                                    onClick = { confirmClearOpen = true },
+                                    modifier = Modifier.fillMaxWidth(),
+                                ) {
+                                    Text(stringResource(R.string.as_clear_all_results_count, runner.results.size))
+                                }
+                            }
                         }
                     }
                 }
@@ -161,7 +212,7 @@ fun AutoScribeScreen(viewModel: AutoScribeViewModel = hiltViewModel()) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Title(stringResource(R.string.as_results), Modifier.weight(1f))
                         if (!running && runner.results.isNotEmpty()) {
-                            TextButton(onClick = viewModel::clearResults) { Text(stringResource(R.string.as_clear_results)) }
+                            TextButton(onClick = { confirmClearOpen = true }) { Text(stringResource(R.string.as_clear_results)) }
                         }
                     }
                 }
@@ -195,11 +246,153 @@ fun AutoScribeScreen(viewModel: AutoScribeViewModel = hiltViewModel()) {
         LocationPicker(
             cities = selection.cities,
             selected = selection.selectedCityIds,
+            workingByCity = workingByCity,
             onToggleCity = viewModel::toggleCity,
-            onSetCountry = viewModel::setCountry,
+            onSetCities = viewModel::setCities,
             onClear = viewModel::clearCities,
             onDismiss = { pickerOpen = false },
         )
+    }
+
+    if (!running && confirmClearOpen && runner.results.isNotEmpty()) {
+        AlertDialog(
+            onDismissRequest = { confirmClearOpen = false },
+            title = { Text(stringResource(R.string.as_clear_results_title)) },
+            text = { Text(stringResource(R.string.as_clear_results_message, runner.results.size)) },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        confirmClearOpen = false
+                        viewModel.clearResults()
+                    },
+                ) {
+                    Text(stringResource(R.string.as_clear))
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmClearOpen = false }) {
+                    Text(stringResource(R.string.as_cancel))
+                }
+            },
+        )
+    }
+
+    if (!running && confirmLargeRunOpen && pendingCount > 0) {
+        AlertDialog(
+            onDismissRequest = { confirmLargeRunOpen = false },
+            title = { Text(stringResource(R.string.as_large_run_title)) },
+            text = {
+                Text(
+                    if (selection.selectedCityIds.isEmpty()) {
+                        stringResource(R.string.as_large_run_all_message, pendingCount, selection.cities.size)
+                    } else {
+                        stringResource(R.string.as_large_run_selected_message, pendingCount, selection.selectedCityIds.size)
+                    },
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        confirmLargeRunOpen = false
+                        viewModel.start()
+                    },
+                ) {
+                    Text(stringResource(R.string.as_start))
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmLargeRunOpen = false }) {
+                    Text(stringResource(R.string.as_cancel))
+                }
+            },
+        )
+    }
+}
+
+private const val LARGE_RUN_THRESHOLD = 100
+private const val ALL_LOCATIONS_WARN_THRESHOLD = 50
+private const val MAX_LOCATION_CHIPS = 10
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun LocationsCard(
+    selection: AutoScribeSelection,
+    onOpenPicker: () -> Unit,
+    onToggleCity: (Int) -> Unit,
+    onClear: () -> Unit,
+) {
+    val selectedCities = remember(selection.cities, selection.selectedCityIds) {
+        selection.cities.filter { it.id in selection.selectedCityIds }
+    }
+    Card {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Title(stringResource(R.string.as_locations))
+                Subtitle(
+                    if (selectedCities.isEmpty()) {
+                        stringResource(R.string.as_all_locations, selection.cities.size)
+                    } else {
+                        stringResource(R.string.as_selected_locations, selectedCities.size)
+                    },
+                )
+            }
+            if (selectedCities.isNotEmpty()) {
+                TextButton(onClick = onClear) { Text(stringResource(R.string.as_clear)) }
+            }
+            TextButton(onClick = onOpenPicker) { Text(stringResource(R.string.as_change)) }
+        }
+        if (selectedCities.isNotEmpty()) {
+            Spacer(Modifier.height(6.dp))
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                selectedCities.take(MAX_LOCATION_CHIPS).forEach { city ->
+                    FilterChip(
+                        selected = true,
+                        onClick = { onToggleCity(city.id) },
+                        label = { Text("${city.countryCode} · ${city.city} ${city.nick} ×") },
+                    )
+                }
+                if (selectedCities.size > MAX_LOCATION_CHIPS) {
+                    Text(
+                        stringResource(R.string.as_more_locations, selectedCities.size - MAX_LOCATION_CHIPS),
+                        style = font12,
+                        color = MaterialTheme.colorScheme.preferencesSubtitleColor,
+                        modifier = Modifier.align(Alignment.CenterVertically),
+                    )
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun AllRoutesCard(
+    selection: AutoScribeSelection,
+    onSelectAllRoutes: (includePadding: Boolean) -> Unit,
+) {
+    Card {
+        Title(stringResource(R.string.as_all_routes))
+        Subtitle(stringResource(R.string.as_all_routes_desc))
+        Spacer(Modifier.height(6.dp))
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            FilterChip(
+                selected = selection.isAllRoutesFast,
+                onClick = { onSelectAllRoutes(false) },
+                label = { Text(stringResource(R.string.as_all_routes_fast)) },
+            )
+            FilterChip(
+                selected = selection.isAllRoutesFull,
+                onClick = { onSelectAllRoutes(true) },
+                label = { Text(stringResource(R.string.as_all_routes_full)) },
+            )
+        }
+        if (selection.presets.isEmpty()) {
+            Spacer(Modifier.height(4.dp))
+            Subtitle(stringResource(R.string.as_tweaks_no_presets))
+        }
     }
 }
 
@@ -364,9 +557,25 @@ private fun ProtocolCard(
     selection: AutoScribeSelection,
     onToggleProtocol: (String) -> Unit,
     onTogglePort: (String, String) -> Unit,
+    onToggleAllPorts: (String) -> Unit,
+    onSelectAll: () -> Unit,
+    onSelectFirstEach: () -> Unit,
 ) {
     Card {
         Title(stringResource(R.string.as_protocols))
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            FilterChip(
+                selected = selection.allProtocolsAndPortsSelected,
+                onClick = onSelectAll,
+                label = { Text(stringResource(R.string.as_all_protocols_ports)) },
+            )
+            FilterChip(
+                selected = false,
+                onClick = onSelectFirstEach,
+                label = { Text(stringResource(R.string.as_first_port_each)) },
+            )
+        }
+        Spacer(Modifier.height(4.dp))
         selection.protocols.forEach { protocol ->
             val chosen = selection.selectedPorts[protocol.protocol]
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -378,6 +587,13 @@ private fun ProtocolCard(
                     modifier = Modifier.padding(start = 12.dp),
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
+                    if (protocol.ports.size > 1) {
+                        FilterChip(
+                            selected = chosen.containsAll(protocol.ports),
+                            onClick = { onToggleAllPorts(protocol.protocol) },
+                            label = { Text(stringResource(R.string.as_all_ports)) },
+                        )
+                    }
                     protocol.ports.forEach { port ->
                         FilterChip(
                             selected = port in chosen,
@@ -441,16 +657,19 @@ private fun ResultRow(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun LocationPicker(
     cities: List<TestCity>,
     selected: Set<Int>,
+    workingByCity: Map<Int, Int>,
     onToggleCity: (Int) -> Unit,
-    onSetCountry: (String, Boolean) -> Unit,
+    onSetCities: (Set<Int>, Boolean) -> Unit,
     onClear: () -> Unit,
     onDismiss: () -> Unit,
 ) {
     var query by remember { mutableStateOf("") }
+    var showSelectedOnly by remember { mutableStateOf(false) }
     var expanded by remember { mutableStateOf(emptySet<String>()) }
     Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         PreferenceBackground {
@@ -469,21 +688,51 @@ private fun LocationPicker(
                     placeholder = { Text(stringResource(R.string.as_search)) },
                     modifier = Modifier.fillMaxWidth(),
                 )
+                Spacer(Modifier.height(6.dp))
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    FilterChip(
+                        selected = !showSelectedOnly,
+                        onClick = { showSelectedOnly = false },
+                        label = { Text(stringResource(R.string.as_all_filter, cities.size)) },
+                    )
+                    FilterChip(
+                        selected = showSelectedOnly,
+                        onClick = { showSelectedOnly = true },
+                        label = { Text(stringResource(R.string.as_selected_only, selected.size)) },
+                    )
+                }
                 val q = query.trim()
                 val groups =
                     cities
                         .filter {
-                            q.isEmpty() ||
-                                it.country.contains(q, true) ||
-                                it.city.contains(q, true) ||
-                                it.nick.contains(q, true) ||
-                                it.countryCode.equals(q, true)
+                            (!showSelectedOnly || it.id in selected) &&
+                                (
+                                    q.isEmpty() ||
+                                        it.country.contains(q, true) ||
+                                        it.city.contains(q, true) ||
+                                        it.nick.contains(q, true) ||
+                                        it.countryCode.equals(q, true)
+                                )
                         }.groupBy { it.countryCode to it.country }
                 LazyColumn(Modifier.weight(1f)) {
+                    if (showSelectedOnly && groups.isEmpty()) {
+                        item(key = "empty_selected") {
+                            Column(Modifier.padding(top = 16.dp)) {
+                                Subtitle(stringResource(R.string.as_no_selected_locations))
+                            }
+                        }
+                    }
                     groups.forEach { (country, list) ->
                         val code = country.first
-                        val all = cities.filter { it.countryCode == code }
-                        val checkedCount = all.count { it.id in selected }
+                        val visibleIds = list.map { it.id }.toSet()
+                        val checkedInVisible = list.count { it.id in selected }
+                        val toggleState =
+                            when {
+                                list.isNotEmpty() && checkedInVisible == list.size -> ToggleableState.On
+                                checkedInVisible > 0 -> ToggleableState.Indeterminate
+                                else -> ToggleableState.Off
+                            }
+                        val isExpanded = code in expanded || q.isNotEmpty() || showSelectedOnly
                         item(key = "c_$code") {
                             Row(
                                 Modifier
@@ -492,22 +741,23 @@ private fun LocationPicker(
                                     .clickable { expanded = if (code in expanded) expanded - code else expanded + code },
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
-                                Checkbox(
-                                    checked = checkedCount == all.size && all.isNotEmpty(),
-                                    onCheckedChange = { onSetCountry(code, checkedCount != all.size) },
+                                TriStateCheckbox(
+                                    state = toggleState,
+                                    onClick = { onSetCities(visibleIds, checkedInVisible != list.size) },
                                 )
                                 Text(
-                                    "${country.second} ($checkedCount/${all.size})",
+                                    "${country.second} ($checkedInVisible/${list.size})",
                                     style = font16,
                                     color = MaterialTheme.colorScheme.primaryTextColor,
                                     modifier = Modifier.weight(1f),
                                 )
-                                Text(if (code in expanded || q.isNotEmpty()) "▾" else "▸", color = MaterialTheme.colorScheme.primaryTextColor)
+                                Text(if (isExpanded) "▾" else "▸", color = MaterialTheme.colorScheme.primaryTextColor)
                                 Spacer(Modifier.width(8.dp))
                             }
                         }
-                        if (code in expanded || q.isNotEmpty()) {
+                        if (isExpanded) {
                             items(list, key = { "d_${it.id}" }) { city ->
+                                val workingCount = workingByCity[city.id] ?: 0
                                 Row(
                                     Modifier
                                         .fillMaxWidth()
@@ -520,15 +770,32 @@ private fun LocationPicker(
                                         "${city.city} ${city.nick}" + if (city.premium) " ★" else "",
                                         style = font14,
                                         color = MaterialTheme.colorScheme.primaryTextColor,
+                                        modifier = Modifier.weight(1f),
                                     )
+                                    if (workingCount > 0) {
+                                        Text(
+                                            "✓ $workingCount",
+                                            style = font12,
+                                            color = AppColors.neonGreen,
+                                        )
+                                        Spacer(Modifier.width(8.dp))
+                                    }
                                 }
                             }
                         }
                     }
                 }
-                Row {
+                Row(verticalAlignment = Alignment.CenterVertically) {
                     TextButton(onClick = onClear) { Text(stringResource(R.string.as_clear)) }
                     Spacer(Modifier.weight(1f))
+                    Subtitle(
+                        if (selected.isEmpty()) {
+                            stringResource(R.string.as_all_locations, cities.size)
+                        } else {
+                            stringResource(R.string.as_selected_locations, selected.size)
+                        },
+                    )
+                    Spacer(Modifier.width(12.dp))
                     Button(onClick = onDismiss) { Text(stringResource(R.string.as_done)) }
                 }
             }

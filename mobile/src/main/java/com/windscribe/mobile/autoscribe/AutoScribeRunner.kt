@@ -118,6 +118,12 @@ class AutoScribeRunner
 
         fun loadPresets(): List<TweakPreset> = unblockWgParams.unblockWgParams.value.map { TweakPreset(it.id, it.title) }
 
+        suspend fun loadSelectedCityIds(): Set<Int> = withContext(Dispatchers.IO) { store.loadSelectedCityIds() }
+
+        fun saveSelectedCityIds(ids: Set<Int>) {
+            scope.launch { store.saveSelectedCityIds(ids) }
+        }
+
         fun clearResults() {
             if (isRunning) return
             _state.value = RunnerState()

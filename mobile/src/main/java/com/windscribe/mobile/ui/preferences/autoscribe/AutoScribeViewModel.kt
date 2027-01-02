@@ -68,6 +68,32 @@ data class AutoScribeSelection(
     val citiesToTest: List<TestCity>
         get() = if (selectedCityIds.isEmpty()) cities else cities.filter { it.id in selectedCityIds }
 
+    val allProtocolsAndPortsSelected: Boolean
+        get() =
+            protocols.isNotEmpty() &&
+                protocols.all { p -> selectedPorts[p.protocol].orEmpty().containsAll(p.ports) }
+
+    val allTweaksSelected: Boolean
+        get() {
+            val expected = setOf(OFF_KEY) + presets.map { it.id }
+            return tweakKeys.containsAll(expected)
+        }
+
+    val allRoutingsSelected: Boolean
+        get() =
+            routingKeys.containsAll(
+                listOf(
+                    PreferencesKeyConstants.SERVER_ROUTING_REGULAR,
+                    PreferencesKeyConstants.SERVER_ROUTING_ALTERNATE,
+                ),
+            )
+
+    val isAllRoutesFast: Boolean
+        get() = allProtocolsAndPortsSelected && allTweaksSelected && allRoutingsSelected && paddingValues.isEmpty()
+
+    val isAllRoutesFull: Boolean
+        get() = allProtocolsAndPortsSelected && allTweaksSelected && allRoutingsSelected && paddingValues == setOf(false, true)
+
     val cases: List<TestCase>
         get() =
             citiesToTest.flatMap { city ->
@@ -89,6 +115,8 @@ sealed class AutoScribeEvent {
     data object NeedsVpnPermission : AutoScribeEvent()
 
     data object NothingToTest : AutoScribeEvent()
+
+    data object AllAlreadyTested : AutoScribeEvent()
 }
 
 @HiltViewModel
@@ -105,6 +133,8 @@ class AutoScribeViewModel
         private val _events = MutableSharedFlow<AutoScribeEvent>(extraBufferCapacity = 1)
         val events: SharedFlow<AutoScribeEvent> = _events.asSharedFlow()
 
+        private var selectionLoaded = false
+
         init {
             reload()
         }
@@ -115,15 +145,18 @@ class AutoScribeViewModel
                 val cities = runner.loadCities()
                 val protocols = runner.loadProtocols()
                 val presets = runner.loadPresets()
+                val initialIds = if (selectionLoaded) null else runner.loadSelectedCityIds()
+                selectionLoaded = true
                 _selection.update { current ->
                     val keptPorts =
                         current.selectedPorts.filterKeys { key -> protocols.any { it.protocol == key } }
+                    val candidateIds = initialIds ?: current.selectedCityIds
                     current.copy(
                         cities = cities,
                         protocols = protocols,
                         presets = presets,
                         tweakKeys = current.tweakKeys.filter { k -> k == OFF_KEY || presets.any { it.id == k } }.toSet(),
-                        selectedCityIds = current.selectedCityIds.filter { id -> cities.any { it.id == id } }.toSet(),
+                        selectedCityIds = candidateIds.filter { id -> cities.any { it.id == id } }.toSet(),
                         // First run: every protocol on, first port each.
                         selectedPorts =
                             keptPorts.ifEmpty {
@@ -139,20 +172,22 @@ class AutoScribeViewModel
             _selection.update {
                 it.copy(selectedCityIds = if (id in it.selectedCityIds) it.selectedCityIds - id else it.selectedCityIds + id)
             }
+            runner.saveSelectedCityIds(_selection.value.selectedCityIds)
         }
 
-        fun setCountry(
-            countryCode: String,
+        fun setCities(
+            ids: Set<Int>,
             selected: Boolean,
         ) {
             _selection.update { s ->
-                val ids = s.cities.filter { it.countryCode == countryCode }.map { it.id }
-                s.copy(selectedCityIds = if (selected) s.selectedCityIds + ids else s.selectedCityIds - ids.toSet())
+                s.copy(selectedCityIds = if (selected) s.selectedCityIds + ids else s.selectedCityIds - ids)
             }
+            runner.saveSelectedCityIds(_selection.value.selectedCityIds)
         }
 
         fun clearCities() {
             _selection.update { it.copy(selectedCityIds = emptySet()) }
+            runner.saveSelectedCityIds(emptySet())
         }
 
         fun toggleProtocol(protocol: String) {
@@ -177,6 +212,48 @@ class AutoScribeViewModel
                 val next = if (port in current) current - port else current + port
                 if (next.isEmpty()) ports.remove(protocol) else ports[protocol] = next
                 s.copy(selectedPorts = ports)
+            }
+        }
+
+        fun toggleAllPortsForProtocol(protocol: String) {
+            _selection.update { s ->
+                val entry = s.protocols.firstOrNull { it.protocol == protocol } ?: return@update s
+                val ports = s.selectedPorts.toMutableMap()
+                val current = ports[protocol].orEmpty()
+                ports[protocol] =
+                    if (current.containsAll(entry.ports)) {
+                        setOf(entry.ports.first())
+                    } else {
+                        entry.ports.toSet()
+                    }
+                s.copy(selectedPorts = ports)
+            }
+        }
+
+        fun selectAllProtocolsAndPorts() {
+            _selection.update { s ->
+                s.copy(selectedPorts = s.protocols.associate { it.protocol to it.ports.toSet() })
+            }
+        }
+
+        fun selectFirstPortEach() {
+            _selection.update { s ->
+                s.copy(selectedPorts = s.protocols.associate { it.protocol to setOf(it.ports.first()) })
+            }
+        }
+
+        fun selectAllRoutes(includePadding: Boolean) {
+            _selection.update { s ->
+                s.copy(
+                    selectedPorts = s.protocols.associate { it.protocol to it.ports.toSet() },
+                    tweakKeys = setOf(OFF_KEY) + s.presets.map { it.id },
+                    routingKeys =
+                        setOf(
+                            PreferencesKeyConstants.SERVER_ROUTING_REGULAR,
+                            PreferencesKeyConstants.SERVER_ROUTING_ALTERNATE,
+                        ),
+                    paddingValues = if (includePadding) setOf(false, true) else emptySet(),
+                )
             }
         }
 
@@ -220,6 +297,13 @@ class AutoScribeViewModel
             if (cases.isEmpty()) {
                 _events.tryEmit(AutoScribeEvent.NothingToTest)
                 return
+            }
+            if (s.skipTested) {
+                val done = runner.state.value.results.map { it.case.key }.toSet()
+                if (cases.all { it.key in done }) {
+                    _events.tryEmit(AutoScribeEvent.AllAlreadyTested)
+                    return
+                }
             }
             if (!runner.hasVpnPermission()) {
                 _events.tryEmit(AutoScribeEvent.NeedsVpnPermission)

@@ -15,6 +15,29 @@ class AutoScribeStore
     constructor() {
         private val logger = LoggerFactory.getLogger("autoscribe")
         private val file: File get() = File(appContext.filesDir, "autoscribe_results.json")
+        private val selectionFile: File get() = File(appContext.filesDir, "autoscribe_selection.json")
+
+        @Synchronized
+        fun loadSelectedCityIds(): Set<Int> =
+            runCatching {
+                if (!selectionFile.exists()) return emptySet()
+                val array = JSONArray(selectionFile.readText())
+                (0 until array.length()).mapNotNull { runCatching { array.getInt(it) }.getOrNull() }.toSet()
+            }.getOrElse {
+                logger.warn("Could not read saved selection: ${it.message}")
+                emptySet()
+            }
+
+        @Synchronized
+        fun saveSelectedCityIds(ids: Set<Int>) {
+            runCatching {
+                val array = JSONArray()
+                ids.sorted().forEach { array.put(it) }
+                val tmp = File(selectionFile.path + ".tmp")
+                tmp.writeText(array.toString())
+                tmp.renameTo(selectionFile)
+            }.onFailure { logger.warn("Could not save selection: ${it.message}") }
+        }
 
         @Synchronized
         fun load(): List<TestResult> =
