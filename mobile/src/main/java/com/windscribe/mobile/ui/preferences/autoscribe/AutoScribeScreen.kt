@@ -106,6 +106,10 @@ fun AutoScribeScreen(viewModel: AutoScribeViewModel = hiltViewModel()) {
                 .groupingBy { it.case.city.id }
                 .eachCount()
         }
+    val sortedResults =
+        remember(runner.results) {
+            runner.results.ranked().distinctBy { it.case.key }
+        }
 
     LaunchedEffect(Unit) {
         viewModel.events.collect { event ->
@@ -245,11 +249,10 @@ fun AutoScribeScreen(viewModel: AutoScribeViewModel = hiltViewModel()) {
                         )
                     }
                 }
-                val sorted = remember(runner.results) { runner.results.ranked().distinctBy { it.case.key } }
-                if (sorted.isEmpty()) {
+                if (sortedResults.isEmpty()) {
                     item { Subtitle(stringResource(R.string.as_no_results)) }
                 }
-                items(sorted, key = { it.case.key }) { result ->
+                items(sortedResults, key = { it.case.key }) { result ->
                     ResultRow(result, enabled = !running, onConnect = { viewModel.connect(result.case) })
                 }
             }
